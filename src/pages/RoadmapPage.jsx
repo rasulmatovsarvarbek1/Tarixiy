@@ -133,10 +133,22 @@ export default function RoadmapPage({ onNavigate, onLevelOpenChange, resumeActio
 
   const roadmapLevels = useMemo(
     () => (levels || [])
-      .filter((level) => level.sinf >= 6 && level.sinf <= 11 && /^(?:[1-9]|1[0-2]) Level$/.test(level.nom))
+      .filter((level) => (
+        level.sinf >= 6
+        && level.sinf <= 11
+        && Number.isInteger(Number(level.tartib))
+        && Number(level.tartib) >= 1
+        && Number(level.tartib) <= 12
+      ))
       .sort((first, second) => first.sinf - second.sinf
-        || Number.parseInt(first.nom, 10) - Number.parseInt(second.nom, 10))
-      .map((level, index) => ({ ...level, progressionId: index + 1 })),
+        || Number(first.tartib) - Number(second.tartib))
+      .map((level, index) => ({
+        ...level,
+        nom: /^(?:[1-9]|1[0-2]) Level$/.test(level.nom)
+          ? level.nom
+          : `${level.tartib} Level`,
+        progressionId: index + 1,
+      })),
     [levels],
   );
 

@@ -1,13 +1,10 @@
 import React, { createContext, useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ArrowDown,
   ArrowLeft,
-  ArrowUp,
   BookOpen,
   CheckCircle2,
   Eye,
   Flag,
-  ImagePlus,
   Plus,
   Pencil,
   RefreshCw,
@@ -17,8 +14,6 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
-import BookReader, { getImagePageNumbers } from '../components/BookReader';
-import { normalizeLessonText } from '../lib/lessonText';
 import {
   createLesson,
   createLevel,
@@ -36,8 +31,8 @@ import {
   refreshAdminData,
   saveLesson,
   subscribeToLessonData,
-  uploadImage,
 } from '../lib/lessons';
+import { importAdminJson } from '../lib/adminJsonImport';
 
 const PAGE_BG = 'bg-[#FBF7F2]';
 const FIELD = 'min-w-0 w-full rounded-xl border border-[#DED8CE] bg-white px-3 py-2.5 text-sm text-[#2A2A2A] outline-none transition focus:border-[#E8B84B] focus:ring-2 focus:ring-[#E8B84B]/25';
@@ -251,6 +246,7 @@ function AdminLevels({ navigate }) {
   const [busy, setBusy] = useState(false);
   const [operationMessage, setOperationMessage] = useState('');
   const [importResult, setImportResult] = useState(null);
+  const [jsonText, setJsonText] = useState('');
 
   // Deletion modal state
   const [deleteModal, setDeleteModal] = useState(null);
@@ -485,6 +481,54 @@ function AdminLevels({ navigate }) {
     }
   };
 
+  const handleJsonImport = async () => {
+    if (!jsonText.trim()) {
+      setError('JSON matnini kiriting yoki JSON faylini tanlang.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setOperationMessage('');
+    setImportResult(null);
+    try {
+      const result = await importAdminJson(jsonText);
+      setImportResult({
+        levelsImported: result.levelsImported,
+        lessonsImported: result.lessonsImported,
+        lessonsSkipped: 0,
+        levelsSkipped: 0,
+        imagesSkipped: 0,
+        errors: 0,
+        warnings: [],
+        questionsImported: result.questionsImported,
+      });
+      const message = result.levelsImported === 1 && result.lessonsImported === 3
+        ? '1-leveldagi 3 ta dars muvaffaqiyatli saqlandi.'
+        : `${result.levelsImported} ta level va ${result.lessonsImported} ta dars muvaffaqiyatli saqlandi.`;
+      setOperationMessage(result.questionsImported
+        ? `${message} ${result.questionsImported} ta savol ham saqlandi.`
+        : message);
+      await refreshAdminData();
+    } catch (reason) {
+      setError(getErrorMessage(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleJsonFile = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      setJsonText(await file.text());
+      setError('');
+    } catch {
+      setError('JSON faylini o‘qib bo‘lmadi.');
+    } finally {
+      event.target.value = '';
+    }
+  };
+
   const sinfGroups = React.useMemo(() => {
     if (!levels || levels.length === 0) return [];
     const map = new Map();
@@ -524,6 +568,27 @@ function AdminLevels({ navigate }) {
             </button>
           )}
         </div>
+        <section className="mb-5 rounded-2xl border border-[#E9E2D8] bg-white p-4">
+          <h2 className="mb-1 text-base font-bold text-[#2A2A2A]">JSON’dan level, dars va savollarni yuklash</h2>
+          <p className="mb-3 text-xs leading-relaxed text-[#6F6A62]">
+            Qo‘llab-quvvatlanadigan shablon: <span className="font-mono">{"{\"level\":{\"sinf\":6,\"nom\":\"1 Level\",\"tartib\":1},\"lessons\":[...],\"savollar\":[...]}"}</span>
+          </p>
+          <div className="grid gap-3">
+            <label className={SECONDARY + ' cursor-pointer'}>
+              JSON faylini tanlash
+              <input type="file" accept=".json,application/json" className="hidden" onChange={handleJsonFile} />
+            </label>
+            <textarea
+              className={FIELD + ' min-h-36 font-mono text-xs'}
+              value={jsonText}
+              onChange={(event) => setJsonText(event.target.value)}
+              placeholder={'{\n  "level": {"sinf": 6, "nom": "1 Level", "tartib": 1},\n  "lessons": [\n    {"title": "Kirish", "subject": "jahon", "order": 1}\n  ],\n  "savollar": []\n}'}
+            />
+            <button type="button" disabled={busy} onClick={handleJsonImport} className={PRIMARY}>
+              <Save size={17} /> JSON’ni tekshirib yuklash
+            </button>
+          </div>
+        </section>
         {operationMessage && <p role="status" className="mb-4 rounded-xl bg-green-50 p-4 text-sm text-green-800">{operationMessage}</p>}
         {error && !loading && <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-700">{error}</p>}
         {error && !levels && !loading && <button type="button" onClick={refreshLevels} className={SECONDARY + ' mb-4'}>Qayta urinish</button>}
@@ -533,6 +598,9 @@ function AdminLevels({ navigate }) {
             <h2 className="mb-2 font-bold text-[#2A2A2A]">Yuklash natijasi</h2>
             <p>Yangi level: {importResult.levelsImported}; o‘tkazilgan mavjud level: {importResult.levelsSkipped}.</p>
             <p>Yangi dars: {importResult.lessonsImported}; o‘tkazilgan mavjud dars: {importResult.lessonsSkipped}.</p>
+            {typeof importResult.questionsImported === 'number' && (
+              <p>Yangi savol: {importResult.questionsImported}.</p>
+            )}
             <p>O‘tkazib yuborilgan rasmlar: {importResult.imagesSkipped}; xatolar: {importResult.errors}.</p>
             {importResult.warnings.length > 0 && (
               <ul className="mt-3 max-h-48 list-inside list-disc space-y-1 overflow-y-auto text-amber-800">
@@ -1564,7 +1632,7 @@ function AdminLevel({ levelId, navigate }) {
 
   return (
     <div className={PAGE_BG + ' min-h-screen'}>
-      <AdminHeader navigate={navigate} backPath="/" title={level ? `${level.sinf}-sinf · ${level.nom}` : 'Level darslari'} />
+      <AdminHeader navigate={navigate} backPath="/admin" title={level ? `${level.sinf}-sinf · ${level.nom}` : 'Level darslari'} />
       <main className="mx-auto w-full px-3 py-5 min-[375px]:px-4 sm:px-5 sm:py-7">
         <div className="mb-6 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <p className="text-sm text-[#6F6A62]">Darslarni ko‘ring va tahrirlang.</p>
@@ -1645,78 +1713,13 @@ function AdminLevel({ levelId, navigate }) {
   );
 }
 
-function createBlockId() {
-  return globalThis.crypto?.randomUUID?.()
-    || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-}
-
-function normalizeLesson(lesson) {
-  const imageKeys = (lesson.bloklar || [])
-    .filter((block) => block.tur === 'rasm')
-    .map((block) => Number(block.kalit))
-    .filter((key) => Number.isInteger(key) && key > 0);
-  const usedKeys = new Set();
-  let nextKey = Math.max(0, ...imageKeys) + 1;
-  return {
-    ...lesson,
-    bloklar: (lesson.bloklar || []).map((block) => {
-      if (block.tur !== 'rasm') return { ...block, id: block.id || createBlockId() };
-      let key = Number(block.kalit);
-      if (!Number.isInteger(key) || key < 1 || usedKeys.has(key)) {
-        while (usedKeys.has(nextKey)) nextKey += 1;
-        key = nextKey;
-        nextKey += 1;
-      }
-      usedKeys.add(key);
-      return {
-        ...block,
-        id: block.id || createBlockId(),
-        kalit: key,
-        joy: block.joy || block.joylashuv || 'yuqori',
-      };
-    }),
-  };
-}
-
-function getNextImageKey(blocks) {
-  return blocks.reduce((max, block) => (
-    block.tur === 'rasm' && Number.isInteger(Number(block.kalit))
-      ? Math.max(max, Number(block.kalit))
-      : max
-  ), 0) + 1;
-}
-
-function getMissingImageKeys(lesson) {
-  const imageKeys = new Set(
-    lesson.bloklar
-      .filter((block) => block.tur === 'rasm')
-      .map((block) => String(block.kalit))
-  );
-  const markerKeys = new Set();
-  lesson.bloklar.forEach((block) => {
-    if (block.tur !== 'matn') return;
-    const normalizedText = normalizeLessonText(block.qiymat);
-    Array.from(normalizedText.matchAll(/\[rasm(\d+)\]/gi))
-      .forEach((match) => markerKeys.add(String(Number(match[1]))));
-  });
-  return [...markerKeys].filter((key) => !imageKeys.has(key));
-}
-
-function moveBlock(blocks, index, offset) {
-  const target = index + offset;
-  if (target < 0 || target >= blocks.length) return blocks;
-  const reordered = [...blocks];
-  [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
-  return reordered;
-}
-
 function LessonEditor({ levelId, lessonId, navigate, onDirtyChange }) {
   const [initialData] = useState(() => {
     const level = getCachedLevelAdmin(levelId);
     const found = level?.darslar.find((item) => item.id === lessonId);
     return {
       levelName: level?.nom || '',
-      lesson: found ? normalizeLesson(found) : null,
+      lesson: found || null,
       levelExists: Boolean(level),
     };
   });
@@ -1727,26 +1730,8 @@ function LessonEditor({ levelId, lessonId, navigate, onDirtyChange }) {
     initialData.levelExists && !initialData.lesson ? 'Dars topilmadi.' : ''
   ));
   const [notice, setNotice] = useState('');
-  const [pasteMessage, setPasteMessage] = useState('');
-  const [preview, setPreview] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const [imagePageNumbers, setImagePageNumbers] = useState({});
-  const [imageDimensions, setImageDimensions] = useState({});
   const savedSnapshot = useRef(initialData.lesson ? JSON.stringify(initialData.lesson) : '');
-  const textAreaRefs = useRef(new Map());
-  const textSelections = useRef(new Map());
-  const fileInputRefs = useRef(new Map());
-  const pasteMessageTimeout = useRef(null);
-
-  useEffect(() => () => window.clearTimeout(pasteMessageTimeout.current), []);
-
-  useEffect(() => {
-    if (!lesson) return undefined;
-    const frame = requestAnimationFrame(() => {
-      setImagePageNumbers(getImagePageNumbers(lesson, imageDimensions));
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [lesson, imageDimensions]);
 
   useEffect(() => {
     const syncCache = () => {
@@ -1776,9 +1761,8 @@ function LessonEditor({ levelId, lessonId, navigate, onDirtyChange }) {
           navigate('/admin');
           return;
         }
-        const normalized = normalizeLesson(found);
-        savedSnapshot.current = JSON.stringify(normalized);
-        setLesson(normalized);
+        savedSnapshot.current = JSON.stringify(found);
+        setLesson(found);
       })
       .catch((reason) => {
         if (!active) return;
@@ -1802,94 +1786,6 @@ function LessonEditor({ levelId, lessonId, navigate, onDirtyChange }) {
     setNotice('');
   };
 
-  const updateBlock = (index, changes) => updateLesson({
-    bloklar: lesson.bloklar.map((block, position) => position === index ? { ...block, ...changes } : block),
-  });
-
-  const addBlock = (tur) => updateLesson({
-    bloklar: [...lesson.bloklar, tur === 'matn'
-      ? { id: createBlockId(), tur, qiymat: '' }
-      : { id: createBlockId(), tur, kalit: getNextImageKey(lesson.bloklar), url: '', izoh: '', joy: 'yuqori', olcham: 'kichik' }],
-  });
-
-  const removeBlock = (index) => {
-    if (!window.confirm('Bu blokni o‘chirishni xohlaysizmi?')) return;
-    updateLesson({ bloklar: lesson.bloklar.filter((_, position) => position !== index) });
-  };
-
-  const handleImageUpload = async (index, file) => {
-    if (!file) return;
-    try {
-      const url = await uploadImage(file);
-      updateBlock(index, { url });
-    } catch (reason) {
-      setError(getErrorMessage(reason));
-    }
-  };
-
-  const insertImageMarker = (index, block) => {
-    const marker = `[rasm${block.kalit}]`;
-    const textarea = textAreaRefs.current.get(block.id);
-    const value = typeof block.qiymat === 'string'
-      ? block.qiymat
-      : Array.isArray(block.qiymat)
-        ? block.qiymat.join('\n')
-        : '';
-    const selection = textSelections.current.get(block.id);
-    const start = Math.min(selection?.start ?? value.length, value.length);
-    const end = Math.min(selection?.end ?? start, value.length);
-    const before = value.slice(0, start);
-    const after = value.slice(end);
-    const prefix = before
-      ? before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n'
-      : '\n\n';
-    const suffix = after
-      ? after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n'
-      : '\n\n';
-    const inserted = `${prefix}${marker}${suffix}`;
-    updateBlock(index, { qiymat: `${before}${inserted}${after}` });
-    if (textarea) {
-      const caret = start + prefix.length + marker.length;
-      textSelections.current.set(block.id, { start: caret, end: caret });
-      requestAnimationFrame(() => {
-        textarea.focus();
-        textarea.setSelectionRange(caret, caret);
-      });
-    }
-  };
-
-  const handleTextPaste = (index, block, event) => {
-    event.preventDefault();
-    const pastedText = normalizeLessonText(event.clipboardData.getData('text/plain'));
-    if (!pastedText) return;
-
-    const textarea = event.currentTarget;
-    const value = typeof block.qiymat === 'string' ? block.qiymat : '';
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    const nextValue = `${value.slice(0, start)}${pastedText}${value.slice(end)}`;
-    const caret = start + pastedText.length;
-    updateBlock(index, { qiymat: nextValue });
-    textSelections.current.set(block.id, { start: caret, end: caret });
-    requestAnimationFrame(() => {
-      textarea.focus();
-      textarea.setSelectionRange(caret, caret);
-    });
-    setPasteMessage('Matn tozalandi');
-    window.clearTimeout(pasteMessageTimeout.current);
-    pasteMessageTimeout.current = window.setTimeout(() => setPasteMessage(''), 2200);
-  };
-
-  const copyImageMarker = async (key) => {
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error('Bu brauzer nusxa olishni qo‘llab-quvvatlamaydi.');
-      await navigator.clipboard.writeText(`[rasm${key}]`);
-      setNotice('Rasm belgisi nusxalandi.');
-    } catch (reason) {
-      setError(`Belgini nusxalab bo‘lmadi: ${getErrorMessage(reason)}`);
-    }
-  };
-
   const handleSave = async () => {
     setError('');
     try {
@@ -1900,10 +1796,7 @@ function LessonEditor({ levelId, lessonId, navigate, onDirtyChange }) {
       const saveMessage = lesson.holat === 'elon_qilingan'
         ? 'Saqlandi va o‘quvchilarga e’lon qilindi.'
         : 'Saqlandi. Qoralama dars o‘quvchilarga ko‘rinmaydi; ko‘rsatish uchun “E’lon qilingan”ni tanlang.';
-      const missingKeys = getMissingImageKeys(lesson);
-      setNotice(missingKeys.length
-        ? `${saveMessage} Rasm bloki topilmagan belgilar: ${missingKeys.map((key) => `[rasm${key}]`).join(', ')}.`
-        : saveMessage);
+      setNotice(saveMessage);
     } catch (reason) {
       setError(getErrorMessage(reason));
     }
@@ -1921,27 +1814,13 @@ function LessonEditor({ levelId, lessonId, navigate, onDirtyChange }) {
     }
   };
 
-  if (preview && lesson) {
-    return (
-      <>
-        <button
-          type="button"
-          onClick={() => setPreview(false)}
-          className="fixed left-3 top-3 z-[1000002] rounded-xl border border-[#DED8CE] bg-white/95 px-3 py-2 text-sm font-semibold text-[#2A2A2A] shadow-sm"
-        >
-          Tahrirga qaytish
-        </button>
-        <BookReader
-          level={{ id: levelId, nom: levelName, darslar: [lesson] }}
-          onClose={() => setPreview(false)}
-        />
-      </>
-    );
-  }
-
   return (
     <div className={PAGE_BG + ' min-h-screen'}>
-      <AdminHeader navigate={navigate} backPath="/" title={levelName ? `${levelName} · Dars tahriri` : 'Dars tahriri'} />
+      <AdminHeader
+        navigate={navigate}
+        backPath={`/admin/level/${encodeURIComponent(levelId)}`}
+        title={levelName ? `${levelName} · Dars tahriri` : 'Dars tahriri'}
+      />
       <main className="mx-auto w-full space-y-4 px-3 py-5 min-[375px]:space-y-6 min-[375px]:px-5 sm:py-7">
         {loading && <AdminSkeleton rows={4} />}
         {error && !lesson && !loading && (
@@ -1953,10 +1832,9 @@ function LessonEditor({ levelId, lessonId, navigate, onDirtyChange }) {
               .then((level) => {
                 const found = level.darslar.find((item) => item.id === lessonId);
                 if (!found) throw new Error('Dars topilmadi.');
-                const normalized = normalizeLesson(found);
-                savedSnapshot.current = JSON.stringify(normalized);
+                savedSnapshot.current = JSON.stringify(found);
                 setLevelName(level.nom);
-                setLesson(normalized);
+                setLesson(found);
               })
               .catch((reason) => setError(getErrorMessage(reason)))
               .finally(() => setLoading(false));
@@ -1979,169 +1857,6 @@ function LessonEditor({ levelId, lessonId, navigate, onDirtyChange }) {
               </label>
             </section>
 
-            <section className="min-w-0 space-y-4 rounded-2xl border border-[#E9E2D8] bg-white p-3 min-[375px]:p-4 sm:p-6">
-              <div>
-                <h2 className="text-lg font-bold text-[#2A2A2A]">Matn va rasm bloklari</h2>
-                <p className="mt-1 text-sm text-[#6F6A62]">Blok tartibini o‘zgartirish uchun ↑ va ↓ tugmalaridan foydalaning.</p>
-              </div>
-              {lesson.bloklar.length === 0 && <p className="rounded-xl bg-[#FBF7F2] p-4 text-sm text-[#6F6A62]">Hozircha bloklar yo‘q.</p>}
-              <div className="space-y-4">
-                {lesson.bloklar.map((block, index) => (
-                  <article key={block.id} className="min-w-0 rounded-xl border border-[#E9E2D8] bg-[#FDFCFA] p-2.5 min-[375px]:p-3 sm:p-4">
-                    <div className="mb-3 flex items-center justify-between">
-                      <span className="text-sm font-semibold text-[#514B43]">{index + 1}. {block.tur === 'matn' ? 'Matn bloki' : 'Rasm bloki'}</span>
-                      <div className="flex items-center gap-1">
-                        <button type="button" aria-label="Tepaga ko‘chirish" title="Tepaga" disabled={index === 0} onClick={() => updateLesson({ bloklar: moveBlock(lesson.bloklar, index, -1) })} className="rounded-lg p-2 text-[#514B43] hover:bg-[#F1EBDD] disabled:opacity-30"><ArrowUp size={17} /></button>
-                        <button type="button" aria-label="Pastga ko‘chirish" title="Pastga" disabled={index === lesson.bloklar.length - 1} onClick={() => updateLesson({ bloklar: moveBlock(lesson.bloklar, index, 1) })} className="rounded-lg p-2 text-[#514B43] hover:bg-[#F1EBDD] disabled:opacity-30"><ArrowDown size={17} /></button>
-                        {block.tur === 'matn' && <button type="button" aria-label="Blokni o‘chirish" title="O‘chirish" onClick={() => removeBlock(index)} className="rounded-lg p-2 text-red-600 hover:bg-red-50"><Trash2 size={17} /></button>}
-                      </div>
-                    </div>
-                    {block.tur === 'matn' ? (
-                      <div>
-                        <textarea
-                          ref={(element) => {
-                            if (element) textAreaRefs.current.set(block.id, element);
-                            else textAreaRefs.current.delete(block.id);
-                          }}
-                          className={FIELD + ' min-h-40 resize-y'}
-                          rows={7}
-                          value={block.qiymat || ''}
-                          onChange={(event) => updateBlock(index, { qiymat: event.target.value })}
-                          onPaste={(event) => handleTextPaste(index, block, event)}
-                          onSelect={(event) => {
-                            textSelections.current.set(block.id, {
-                              start: event.currentTarget.selectionStart,
-                              end: event.currentTarget.selectionEnd,
-                            });
-                          }}
-                          onBlur={(event) => {
-                            textSelections.current.set(block.id, {
-                              start: event.currentTarget.selectionStart,
-                              end: event.currentTarget.selectionEnd,
-                            });
-                          }}
-                          placeholder="Dars matnini kiriting..."
-                        />
-                        {pasteMessage && <p role="status" className="mt-1.5 text-xs font-medium text-green-700">{pasteMessage}</p>}
-                        <p className="mt-1.5 text-xs font-normal text-[#777168]">Matn kitob uslubida tekislanadi. Muhim so‘zni **qalin**, *kursiv* yozish mumkin.</p>
-                        <p className="mt-1 text-xs font-normal text-[#777168]">Rasm qo‘yish: [rasm1]</p>
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        {block.url && (
-                          <img
-                            src={block.url}
-                            alt={block.izoh || 'Tanlangan rasm'}
-                            className="max-h-40 max-w-full rounded-lg border border-[#E9E2D8] object-contain"
-                            onLoad={(event) => {
-                              const { naturalWidth, naturalHeight } = event.currentTarget;
-                              setImageDimensions((previous) => {
-                                const current = previous[block.url];
-                                if (current?.width === naturalWidth && current?.height === naturalHeight && !current.error) return previous;
-                                return { ...previous, [block.url]: { width: naturalWidth, height: naturalHeight } };
-                              });
-                            }}
-                            onError={() => {
-                              setImageDimensions((previous) => (
-                                previous[block.url]?.error
-                                  ? previous
-                                  : { ...previous, [block.url]: { error: true } }
-                              ));
-                            }}
-                          />
-                        )}
-                        <div className="flex flex-wrap items-center gap-2 text-sm text-[#514B43]">
-                          <span className="font-semibold">Belgi: [rasm{block.kalit}]</span>
-                          <span>Hozir: {imagePageNumbers[String(block.kalit)] || 'aniqlanmadi'}-sahifada</span>
-                        </div>
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <fieldset>
-                            <legend className="mb-2 text-sm font-medium text-[#514B43]">Joylashuv</legend>
-                            <div className="grid grid-cols-3 gap-2">
-                              {[
-                                ['yuqori', 'Tepada'],
-                                ['orta', 'O‘rtada'],
-                                ['past', 'Pastda'],
-                              ].map(([value, label]) => (
-                                <button
-                                  type="button"
-                                  key={value}
-                                  aria-pressed={(block.joy || block.joylashuv || 'yuqori') === value}
-                                  onClick={() => updateBlock(index, { joy: value })}
-                                  className={`flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-lg border px-1.5 py-2 text-xs font-semibold transition ${
-                                    (block.joy || block.joylashuv || 'yuqori') === value
-                                      ? 'border-[#B09B53] bg-[#F7F2DE] text-[#514B43]'
-                                      : 'border-[#DED8CE] bg-white text-[#6F6A62] hover:bg-[#F6F1E9]'
-                                  }`}
-                                >
-                                  <span className="relative block h-7 w-10" aria-hidden="true">
-                                    <span className="absolute left-0 top-0.5 h-0.5 w-6 rounded bg-current opacity-60" />
-                                    <span className="absolute left-0 top-2.5 h-0.5 w-6 rounded bg-current opacity-60" />
-                                    <span className="absolute left-0 top-[18px] h-0.5 w-6 rounded bg-current opacity-60" />
-                                    <span className={`absolute right-0 h-2.5 w-3 rounded-sm border border-[#B09B53] bg-[#E8DCA8] ${
-                                      value === 'yuqori' ? 'top-0' : value === 'orta' ? 'top-2' : 'bottom-0'
-                                    }`} />
-                                  </span>
-                                  <span>{label}</span>
-                                </button>
-                              ))}
-                            </div>
-                          </fieldset>
-                          <label className="block text-sm font-medium text-[#514B43]">
-                            O‘lcham
-                            <select
-                              className={FIELD + ' mt-2'}
-                              value={['kichik', 'orta', 'katta'].includes(block.olcham) ? block.olcham : 'kichik'}
-                              onChange={(event) => updateBlock(index, { olcham: event.target.value })}
-                            >
-                              <option value="kichik">Kichik</option>
-                              <option value="orta">O‘rta</option>
-                              <option value="katta">Katta</option>
-                            </select>
-                          </label>
-                        </div>
-                        <input
-                          ref={(element) => {
-                            if (element) fileInputRefs.current.set(block.id, element);
-                            else fileInputRefs.current.delete(block.id);
-                          }}
-                          className="sr-only"
-                          type="file"
-                          accept="image/*"
-                          onChange={(event) => {
-                            void handleImageUpload(index, event.target.files?.[0]);
-                            event.target.value = '';
-                          }}
-                        />
-                        <label className="block text-sm font-medium text-[#514B43]">
-                          Izoh
-                          <input className={FIELD + ' mt-2'} value={block.izoh || ''} onChange={(event) => updateBlock(index, { izoh: event.target.value })} placeholder="Rasm izohi" />
-                        </label>
-                        {(!block.url || imageDimensions[block.url]?.error || !imageDimensions[block.url]?.width) && (
-                          <label className="block text-sm font-medium text-[#514B43]">
-                            Rasm URL manzili (ixtiyoriy)
-                            <input className={FIELD + ' mt-2'} type="url" value={block.url || ''} onChange={(event) => updateBlock(index, { url: event.target.value })} placeholder="https://..." />
-                          </label>
-                        )}
-                        <div className="flex flex-wrap gap-2">
-                          <button type="button" className={SECONDARY} onClick={() => fileInputRefs.current.get(block.id)?.click()}>
-                            {block.url && imageDimensions[block.url]?.width ? 'Rasmni almashtirish' : 'Rasm faylini tanlash'}
-                          </button>
-                          <button type="button" className={SECONDARY} onClick={() => removeBlock(index)}>O‘chirish</button>
-                          <button type="button" className={SECONDARY} onClick={() => void copyImageMarker(block.kalit)}>Belgini nusxalash</button>
-                          <button type="button" className={SECONDARY} onClick={() => insertImageMarker(index, block)}>Matnga qo‘yish</button>
-                        </div>
-                      </div>
-                    )}
-                  </article>
-                ))}
-              </div>
-              <div className="flex flex-wrap gap-2 border-t border-[#EEE8DF] pt-4">
-                <button type="button" className={SECONDARY} onClick={() => addBlock('matn')}><Plus size={17} /> Matn qo‘shish</button>
-                <button type="button" className={SECONDARY} onClick={() => addBlock('rasm')}><ImagePlus size={17} /> Rasm qo‘shish</button>
-              </div>
-            </section>
-
             <section className="rounded-2xl border border-[#E9E2D8] bg-white p-3 min-[375px]:p-4 sm:p-6">
               <h2 className="mb-3 text-lg font-bold text-[#2A2A2A]">Holat</h2>
               <div className="flex flex-wrap gap-2">
@@ -2155,7 +1870,6 @@ function LessonEditor({ levelId, lessonId, navigate, onDirtyChange }) {
 
             <div className="flex flex-col gap-2 pb-8 min-[375px]:gap-3 sm:flex-row sm:items-center">
               <button type="button" className={PRIMARY + ' w-full sm:w-auto'} onClick={handleSave}><Save size={17} /> Saqlash</button>
-              <button type="button" className={SECONDARY + ' w-full sm:w-auto'} onClick={() => setPreview(true)}><Eye size={17} /> Oldindan ko‘rish</button>
               <button type="button" className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-red-200 bg-white px-4 py-2.5 text-sm font-semibold text-red-700 transition hover:bg-red-50 sm:w-auto" onClick={handleDelete}><Trash2 size={17} /> Darsni o‘chirish</button>
               {dirty && <span className="break-words text-center text-sm text-[#7C746A] sm:text-left">Saqlanmagan o‘zgarishlar bor</span>}
             </div>

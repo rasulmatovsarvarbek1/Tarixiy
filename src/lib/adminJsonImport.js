@@ -1,0 +1,239 @@
+import { requireSupabase } from './supabase';
+
+export const TABLE_MAP = {
+  levels: 'levels',
+  lessons: 'lessons',
+  savollar: 'test_savollari',
+};
+
+export const FIELD_MAP = {
+  levels: {
+    id: 'id',
+    sinf: 'sinf',
+    tartib: 'tartib',
+    nom: 'nom',
+  },
+  lessons: {
+    id: 'id',
+    level_id: 'level_id',
+    tartib: 'tartib',
+    fan: 'fan',
+    sarlavha: 'sarlavha',
+    muqova: 'muqova',
+    bloklar: 'bloklar',
+    holat: 'holat',
+  },
+  savollar: {
+    id: 'id',
+    dars_id: 'dars_id',
+    matn: 'matn',
+    variantlar: 'variantlar',
+    togri: 'togri',
+    izoh: 'izoh',
+    qiyinlik: 'qiyinlik',
+    faol: 'faol',
+  },
+};
+
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isUuid(value) {
+  return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+function requireArray(value, name) {
+  if (!Array.isArray(value)) {
+    throw new Error(`${name} massivi bo‘lishi kerak.`);
+  }
+  return value;
+}
+
+function validateLevel(level, index) {
+  if (!isObject(level)) throw new Error(`${index + 1}-level obyektdan iborat emas.`);
+  const sinf = level.sinf ?? level.grade;
+  const nom = level.nom ?? level.name ?? level.title;
+  if (!Number.isInteger(Number(sinf)) || Number(sinf) < 1) {
+    throw new Error(`${index + 1}-level uchun sinf musbat butun son bo‘lishi kerak.`);
+  }
+  if (typeof nom !== 'string' || !nom.trim()) {
+    throw new Error(`${index + 1}-level uchun nom bo‘sh bo‘lmasligi kerak.`);
+  }
+  return {
+    ...(isUuid(level.id ?? level.level_id) ? { [FIELD_MAP.levels.id]: level.id ?? level.level_id } : {}),
+    [FIELD_MAP.levels.sinf]: Number(sinf),
+    [FIELD_MAP.levels.tartib]: Number.isInteger(Number(level.tartib ?? level.order ?? 1))
+      ? Number(level.tartib ?? level.order ?? 1)
+      : 1,
+    [FIELD_MAP.levels.nom]: nom.trim(),
+  };
+}
+
+function validateLesson(lesson, levelId, index) {
+  if (!isObject(lesson)) throw new Error(`${index + 1}-dars obyektdan iborat emas.`);
+  const title = lesson.sarlavha ?? lesson.title ?? lesson.name;
+  if (typeof title !== 'string' || !title.trim()) {
+    throw new Error(`${index + 1}-dars uchun sarlavha bo‘sh bo‘lmasligi kerak.`);
+  }
+  const fan = lesson.fan ?? lesson.subject ?? 'jahon';
+  if (!['jahon', 'ozbekiston'].includes(fan)) {
+    throw new Error(`${index + 1}-dars fan qiymati “jahon” yoki “ozbekiston” bo‘lishi kerak.`);
+  }
+  const holat = lesson.holat ?? lesson.status ?? 'qoralama';
+  if (!['qoralama', 'elon_qilingan'].includes(holat)) {
+    throw new Error(`${index + 1}-dars holati “qoralama” yoki “elon_qilingan” bo‘lishi kerak.`);
+  }
+
+  return {
+    ...(isUuid(lesson.id ?? lesson.lesson_id) ? { [FIELD_MAP.lessons.id]: lesson.id ?? lesson.lesson_id } : {}),
+    [FIELD_MAP.lessons.level_id]: levelId,
+    [FIELD_MAP.lessons.tartib]: Number.isInteger(Number(lesson.tartib ?? lesson.order))
+      ? Number(lesson.tartib ?? lesson.order)
+      : index + 1,
+    [FIELD_MAP.lessons.fan]: fan,
+    [FIELD_MAP.lessons.sarlavha]: title.trim(),
+    [FIELD_MAP.lessons.muqova]: isObject(lesson.muqova ?? lesson.cover) ? (lesson.muqova ?? lesson.cover) : {},
+    [FIELD_MAP.lessons.bloklar]: Array.isArray(lesson.bloklar ?? lesson.blocks) ? (lesson.bloklar ?? lesson.blocks) : [],
+    [FIELD_MAP.lessons.holat]: holat,
+  };
+}
+
+function validateQuestion(question, lessonIdMap, index) {
+  if (!isObject(question)) throw new Error(`${index + 1}-savol obyektdan iborat emas.`);
+  const sourceLessonId = question.dars_id ?? question.lesson_id ?? question.lessonId;
+  if (!sourceLessonId) throw new Error(`${index + 1}-savolda dars identifikatori (lessonId) kerak.`);
+  const lessonId = lessonIdMap.get(String(sourceLessonId)) ?? sourceLessonId;
+  if (lessonIdMap.size > 0 && !Array.from(lessonIdMap.values()).includes(String(lessonId))) {
+    throw new Error(`${index + 1}-savol uchun dars identifikatori JSONdagi darslar bilan mos emas.`);
+  }
+  const matn = question.matn ?? question.text;
+  if (typeof matn !== 'string' || matn.trim().length < 10 || matn.trim().length > 300) {
+    throw new Error(`${index + 1}-savol matni 10–300 belgi orasida bo‘lishi kerak.`);
+  }
+  const variantlar = question.variantlar ?? question.options ?? question.variants;
+  if (!Array.isArray(variantlar) || variantlar.length !== 4) {
+    throw new Error(`${index + 1}-savolda aynan 4 ta variant bo‘lishi kerak.`);
+  }
+  const cleanedVariants = variantlar.map((item) => typeof item === 'string' ? item.trim() : '');
+  if (cleanedVariants.some((item) => !item || item.length > 120)) {
+    throw new Error(`${index + 1}-savolning barcha variantlari 1–120 belgi bo‘lishi kerak.`);
+  }
+  if (new Set(cleanedVariants.map((item) => item.toLocaleLowerCase())).size !== 4) {
+    throw new Error(`${index + 1}-savol variantlari takrorlanmasligi kerak.`);
+  }
+  const togri = Number(question.togri ?? question.correct_index ?? question.correctIndex);
+  if (!Number.isInteger(togri) || togri < 0 || togri > 3) {
+    throw new Error(`${index + 1}-savol uchun to‘g‘ri variant 0–3 butun son bo‘lishi kerak.`);
+  }
+  const izoh = question.izoh ?? question.explanation ?? null;
+  if (izoh !== null && (typeof izoh !== 'string' || izoh.length > 300)) {
+    throw new Error(`${index + 1}-savol izohi 300 belgidan oshmasligi kerak.`);
+  }
+  const qiyinlik = Number(question.qiyinlik ?? question.difficulty ?? 1);
+  if (![1, 2, 3].includes(qiyinlik)) {
+    throw new Error(`${index + 1}-savol qiyinligi 1, 2 yoki 3 bo‘lishi kerak.`);
+  }
+
+  return {
+    ...(isUuid(question.id ?? question.question_id) ? { [FIELD_MAP.savollar.id]: question.id ?? question.question_id } : {}),
+    [FIELD_MAP.savollar.dars_id]: lessonId,
+    [FIELD_MAP.savollar.matn]: matn.trim(),
+    [FIELD_MAP.savollar.variantlar]: cleanedVariants,
+    [FIELD_MAP.savollar.togri]: togri,
+    [FIELD_MAP.savollar.izoh]: typeof izoh === 'string' && izoh.trim() ? izoh.trim() : null,
+    [FIELD_MAP.savollar.qiyinlik]: qiyinlik,
+    [FIELD_MAP.savollar.faol]: question.faol ?? question.active ?? true,
+  };
+}
+
+export function parseAndValidateAdminJson(jsonText) {
+  let parsed;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch (error) {
+    throw new Error(`JSON formati noto‘g‘ri: ${error.message}`);
+  }
+
+  const levelInput = parsed.levels ?? (parsed.level ? [parsed.level] : null);
+  if (!levelInput) throw new Error('JSONda “levels” massivi yoki “level” obyekti bo‘lishi kerak.');
+  const levels = requireArray(levelInput, 'levels');
+  if (levels.length === 0) throw new Error('Kamida bitta level kerak.');
+
+  const lessonsInput = parsed.lessons ?? [];
+  const lessons = requireArray(lessonsInput, 'lessons');
+  const savollarInput = parsed.savollar ?? parsed.questions ?? [];
+  const savollar = requireArray(savollarInput, 'savollar');
+
+  return {
+    levels: levels.map(validateLevel),
+    lessons,
+    savollar,
+  };
+}
+
+export async function importAdminJson(jsonText) {
+  const parsed = parseAndValidateAdminJson(jsonText);
+  if (!parsed.levels.length) throw new Error('Yuklanadigan level topilmadi.');
+
+  const client = requireSupabase();
+  let resultLevelId = null;
+
+  for (let index = 0; index < parsed.levels.length; index += 1) {
+    const level = parsed.levels[index];
+    const request = level.id
+      ? client.from(TABLE_MAP.levels).upsert(level, { onConflict: FIELD_MAP.levels.id }).select(FIELD_MAP.levels.id).maybeSingle()
+      : client.from(TABLE_MAP.levels).upsert(level, { onConflict: 'sinf,tartib' }).select(FIELD_MAP.levels.id).maybeSingle();
+    const { data, error } = await request;
+    if (error) throw new Error(`Level bazaga saqlanmadi: ${error.message}`);
+    if (!data) throw new Error('Level saqlanmadi: ruxsat yo‘q yoki yozuv qaytmadi.');
+    if (index === 0) resultLevelId = data.id;
+  }
+
+  const savedLessons = [];
+  const lessonIdMap = new Map();
+  for (let index = 0; index < parsed.lessons.length; index += 1) {
+    const sourceLesson = parsed.lessons[index];
+    let lesson = validateLesson(sourceLesson, resultLevelId, index);
+    if (!lesson.id) {
+      const { data: existingLessons, error: existingLessonError } = await client
+        .from(TABLE_MAP.lessons)
+        .select('id')
+        .eq(FIELD_MAP.lessons.level_id, lesson.level_id)
+        .eq(FIELD_MAP.lessons.tartib, lesson.tartib)
+        .order(FIELD_MAP.lessons.id)
+        .limit(1);
+      if (existingLessonError) throw new Error(`Darsni tekshirib bo‘lmadi: ${existingLessonError.message}`);
+      if (existingLessons?.[0]) lesson = { ...lesson, id: existingLessons[0].id };
+    }
+    const request = lesson.id
+      ? client.from(TABLE_MAP.lessons).upsert(lesson, { onConflict: FIELD_MAP.lessons.id }).select('id').maybeSingle()
+      : client.from(TABLE_MAP.lessons).insert(lesson).select('id').maybeSingle();
+    const { data, error } = await request;
+    if (error) throw new Error(`Dars bazaga saqlanmadi: ${error.message}`);
+    if (!data) throw new Error('Dars saqlanmadi: ruxsat yo‘q yoki yozuv qaytmadi.');
+    savedLessons.push(data);
+    lessonIdMap.set(String(data.id), String(data.id));
+    const sourceId = sourceLesson.id ?? sourceLesson.lesson_id;
+    if (sourceId) lessonIdMap.set(String(sourceId), String(data.id));
+  }
+
+  const validatedQuestions = parsed.savollar.map((question, index) => (
+    validateQuestion(question, lessonIdMap, index)
+  ));
+
+  let questionsImported = 0;
+  if (validatedQuestions.length > 0) {
+    const { error } = await client
+      .from(TABLE_MAP.savollar)
+      .insert(validatedQuestions);
+    if (error) throw new Error(`Savollar bazaga saqlanmadi: ${error.message}`);
+    questionsImported = validatedQuestions.length;
+  }
+
+  return {
+    levelsImported: parsed.levels.length,
+    lessonsImported: savedLessons.length,
+    questionsImported,
+  };
+}

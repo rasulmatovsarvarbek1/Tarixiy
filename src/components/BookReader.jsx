@@ -80,17 +80,23 @@ function normalizeContent(content) {
 const IMAGE_MARKER_LINE_PATTERN = /^\[rasm(\d+)\]$/i;
 
 function getImageSize(block) {
-  return ['kichik', 'orta', 'katta'].includes(block.olcham) ? block.olcham : 'kichik';
+  return ['kichik', 'orta', 'katta'].includes(block.olcham) ? block.olcham : 'katta';
+}
+
+function getImageUrl(block) {
+  const url = typeof block.url === 'string' ? block.url.trim() : '';
+  return url || (typeof block.qiymat === 'string' ? block.qiymat.trim() : '');
 }
 
 function getImageKey(block, imageIndex) {
   const key = block.kalit ?? imageIndex;
-  return String(key).trim();
+  const numericKey = Number(key);
+  return String(Number.isInteger(numericKey) ? numericKey : key).trim();
 }
 
 function createImageGroup(imageBlocks, imagesStatus, includeEmptyAnchors = false) {
   const entries = imageBlocks.map(({ block, key }) => {
-    const url = typeof block.url === 'string' ? block.url.trim() : '';
+    const url = getImageUrl(block);
     return {
       key,
       url,
@@ -98,7 +104,7 @@ function createImageGroup(imageBlocks, imagesStatus, includeEmptyAnchors = false
       olcham: getImageSize(block),
       joy: ['yuqori', 'orta', 'past'].includes(block.joy || block.joylashuv)
         ? (block.joy || block.joylashuv)
-        : 'yuqori',
+        : 'orta',
     };
   });
   const images = entries.filter((image) => image.url && !imagesStatus[image.url]?.error);
@@ -107,7 +113,7 @@ function createImageGroup(imageBlocks, imagesStatus, includeEmptyAnchors = false
     type: 'imageGroup',
     keys: entries.map((entry) => entry.key),
     images,
-    joy: entries[0]?.joy || 'yuqori',
+    joy: entries[0]?.joy || 'orta',
   };
 }
 
@@ -202,14 +208,10 @@ function prepareLessonData(lesson, imagesStatus = {}, includeEmptyAnchors = fals
           return true;
         })
         .map((key) => imageBlocks.get(key));
-      for (let index = 0; index < anchoredImages.length; index += 3) {
-        const group = createImageGroup(
-          anchoredImages.slice(index, index + 3),
-          imagesStatus,
-          includeEmptyAnchors,
-        );
-        if (group) units.push(group);
-      }
+      anchoredImages.forEach((imageBlock) => {
+        const group = createImageGroup([imageBlock], imagesStatus, includeEmptyAnchors);
+        if (group) units.push({ ...group, joy: 'orta' });
+      });
     }
   });
 
@@ -233,43 +235,44 @@ function paginateLessonUnits(lessonData, box, maxH, maxW, imagesStatus = {}) {
   const { units } = lessonData;
   if (!units?.length) return [];
 
-  const pageH = maxH + PAD_TOP + PAD_BOTTOM + SAFETY;
   const maxImageHeight = (size) => {
-    const ratio = size === 'katta' ? 0.4 : size === 'orta' ? 0.28 : 0.18;
-    return Math.max(1, Math.min(Math.floor(pageH * ratio), maxH - 40));
+    const heightLimit = size === 'katta' ? 180 : size === 'orta' ? 165 : 150;
+    return Math.max(1, Math.min(heightLimit, maxH - 40));
   };
 
   const createMeasureImageElement = (group) => {
     const wrap = document.createElement('div');
-    wrap.style.width = '100%';
-    wrap.style.margin = '8px 0';
-    wrap.style.display = 'flex';
-    wrap.style.justifyContent = 'center';
-    wrap.style.alignItems = 'flex-start';
-    wrap.style.gap = group.images.length > 1 ? '8px' : '0';
+    wrap.style.width = '48%';
+    wrap.style.maxWidth = '180px';
+    wrap.style.float = 'right';
+    wrap.style.clear = 'right';
+    wrap.style.margin = '4px 0 10px 14px';
+    wrap.style.display = 'block';
     wrap.style.boxSizing = 'border-box';
 
     group.images.forEach((image) => {
       const status = imagesStatus[image.url];
       let renderedH = image.maxImgH;
-      const imageWidth = maxW / group.images.length;
+      const imageWidth = Math.min(maxW * 0.48, 180);
       if (status?.width && status?.height) {
         renderedH = Math.min(image.maxImgH, Math.round(imageWidth * (status.height / status.width)));
       }
 
       const item = document.createElement('div');
-      item.style.flex = '1 1 0';
-      item.style.minWidth = '0';
+      item.style.width = '100%';
       item.style.textAlign = 'center';
+      item.style.boxSizing = 'border-box';
       const img = document.createElement('div');
       img.style.width = '100%';
       img.style.height = `${renderedH}px`;
+      img.style.borderRadius = '8px';
       item.appendChild(img);
 
       if (image.izoh) {
         const caption = document.createElement('div');
-        caption.style.fontSize = '12px';
-        caption.style.lineHeight = '1.3';
+        caption.style.fontFamily = SANS;
+        caption.style.fontSize = '11px';
+        caption.style.lineHeight = '1.25';
         caption.style.marginTop = '2px';
         caption.textContent = image.izoh;
         item.appendChild(caption);
@@ -279,10 +282,13 @@ function paginateLessonUnits(lessonData, box, maxH, maxW, imagesStatus = {}) {
     return wrap;
   };
 
-  const createMeasureParagraphElement = (words, cont) => {
+  const createMeasureParagraphElement = (words, cont, topicStart = false) => {
     const paragraph = document.createElement('p');
-    paragraph.style.margin = '0 0 4px';
+    paragraph.style.margin = '0 0 10px';
     paragraph.style.textIndent = cont ? '0' : '1.5em';
+    paragraph.style.textAlign = 'left';
+    paragraph.style.lineHeight = '1.55';
+    if (topicStart) paragraph.style.clear = 'right';
     words.forEach((word, index) => {
       if (index > 0) paragraph.appendChild(document.createTextNode(' '));
       const span = document.createElement('span');
@@ -301,7 +307,7 @@ function paginateLessonUnits(lessonData, box, maxH, maxW, imagesStatus = {}) {
         if (!element.images.length) return;
         box.appendChild(createMeasureImageElement(element));
       } else if (element.type === 'paragraph') {
-        box.appendChild(createMeasureParagraphElement(element.words, element.cont));
+        box.appendChild(createMeasureParagraphElement(element.words, element.cont, element.topicStart));
       }
     });
     return box.offsetHeight <= maxH;
@@ -325,24 +331,60 @@ function paginateLessonUnits(lessonData, box, maxH, maxW, imagesStatus = {}) {
 
   const pages = [];
   let currentPage = [];
+  let pendingImages = [];
+  const pageHasText = (elements) => elements.some(
+    (element) => element.type === 'paragraph' && element.words.length > 0,
+  );
+  const resizeImagesToFit = (images, beforeElements, minimumHeight = 24, afterElements = []) => {
+    let resized = images;
+    const fits = () => testFit([...beforeElements, ...resized, ...afterElements]);
+    if (fits()) return resized;
+
+    while (resized.some((group) => group.images.some((image) => image.maxImgH > minimumHeight))) {
+      resized = resized.map((group) => ({
+        ...group,
+        images: group.images.map((image) => ({
+          ...image,
+          maxImgH: Math.max(minimumHeight, Math.floor(image.maxImgH * 0.8)),
+        })),
+      }));
+      if (fits()) return resized;
+    }
+
+    return fits() ? resized : null;
+  };
   const finishCurrentPage = () => {
-    if (currentPage.length) pages.push(finalizePage(currentPage));
+    if (pageHasText(currentPage)) pages.push(finalizePage(currentPage));
+    else pendingImages = [...currentPage.filter((element) => element.type === 'imageGroup'), ...pendingImages];
     currentPage = [];
   };
 
-  for (const unit of units) {
+  for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
+    const unit = units[unitIndex];
     if (unit.type === 'imageGroup') {
       const imageGroup = {
         ...unit,
+        joy: 'orta',
         images: unit.images.map((image) => ({
           ...image,
           maxImgH: maxImageHeight(image.olcham),
         })),
       };
-      if (imageGroup.images.length && !testFit([...currentPage, imageGroup]) && currentPage.length) {
-        finishCurrentPage();
+      if (!imageGroup.images.length) continue;
+      const nextTextUnit = units.slice(unitIndex + 1).find(
+        (nextUnit) => nextUnit.type === 'paragraph' && nextUnit.words.length,
+      );
+      if (pageHasText(currentPage) && nextTextUnit) {
+        const previewText = {
+          ...nextTextUnit,
+          words: nextTextUnit.words.slice(0, Math.min(6, nextTextUnit.words.length)),
+        };
+        const fittedImage = resizeImagesToFit([imageGroup], currentPage, 120, [previewText]);
+        if (fittedImage) currentPage.push(...fittedImage);
+        else pendingImages.push(imageGroup);
+      } else {
+        pendingImages.push(imageGroup);
       }
-      currentPage.push(imageGroup);
       continue;
     }
 
@@ -350,17 +392,98 @@ function paginateLessonUnits(lessonData, box, maxH, maxW, imagesStatus = {}) {
     while (wordPointer < unit.words.length) {
       const remainingWords = unit.words.slice(wordPointer);
       const cont = unit.cont || wordPointer > 0;
+      const lastImageIndex = currentPage.reduce(
+        (lastIndex, element, index) => (element.type === 'imageGroup' ? index : lastIndex),
+        -1,
+      );
+      const topicStart = wordPointer === 0
+        && lastImageIndex >= 0
+        && currentPage.slice(lastImageIndex + 1).some((element) => element.type === 'paragraph');
+      if (pendingImages.length) {
+        const placeImagesWithText = (images, beforeElements, minimumHeight) => {
+          for (let requiredWords = Math.min(6, remainingWords.length); requiredWords > 0; requiredWords -= 1) {
+            const requiredText = {
+              ...unit,
+              cont,
+              topicStart: false,
+              words: remainingWords.slice(0, requiredWords),
+            };
+            const fittedImages = resizeImagesToFit(images, beforeElements, minimumHeight, [requiredText]);
+            if (!fittedImages) continue;
+
+            const fitsWords = (count) => testFit([
+              ...beforeElements,
+              ...fittedImages,
+              { ...unit, cont, topicStart: false, words: remainingWords.slice(0, count) },
+            ]);
+            let fittingCount = remainingWords.length;
+            if (!fitsWords(fittingCount)) {
+              let low = requiredWords;
+              let high = fittingCount;
+              while (low < high) {
+                const middle = Math.ceil((low + high) / 2);
+                if (fitsWords(middle)) low = middle;
+                else high = middle - 1;
+              }
+              fittingCount = low;
+            }
+
+            currentPage.push(
+              ...fittedImages,
+              { ...unit, cont, topicStart: false, words: remainingWords.slice(0, fittingCount) },
+            );
+            pendingImages = pendingImages.slice(images.length);
+            wordPointer += fittingCount;
+            if (wordPointer < unit.words.length) finishCurrentPage();
+            return true;
+          }
+          return false;
+        };
+
+        if (pageHasText(currentPage)) {
+          if (placeImagesWithText(pendingImages, currentPage, 120)) continue;
+          if (pendingImages.length > 1 && placeImagesWithText([pendingImages[0]], currentPage, 120)) continue;
+          finishCurrentPage();
+        }
+
+        if (placeImagesWithText(pendingImages, [], 24)) continue;
+        if (pendingImages.length > 1 && placeImagesWithText([pendingImages[0]], [], 24)) continue;
+        pendingImages = pendingImages.slice(1);
+        continue;
+      }
+
       const fitsWords = (count) => testFit([
         ...currentPage,
-        { ...unit, cont, words: remainingWords.slice(0, count) },
+        { ...unit, cont, topicStart, words: remainingWords.slice(0, count) },
       ]);
 
-      if (!fitsWords(1)) {
-        if (currentPage.length) {
-          finishCurrentPage();
+      if (fitsWords(remainingWords.length)) {
+        currentPage.push({ ...unit, cont, topicStart, words: remainingWords });
+        wordPointer = unit.words.length;
+        continue;
+      }
+
+      if (currentPage.length) {
+        const hasFloatingImage = currentPage.some((element) => element.type === 'imageGroup');
+        if (hasFloatingImage && fitsWords(1)) {
+          let low = 1;
+          let high = remainingWords.length;
+          while (low < high) {
+            const middle = Math.ceil((low + high) / 2);
+            if (fitsWords(middle)) low = middle;
+            else high = middle - 1;
+          }
+          currentPage.push({ ...unit, cont, topicStart, words: remainingWords.slice(0, low) });
+          wordPointer += low;
+          if (wordPointer < unit.words.length) finishCurrentPage();
           continue;
         }
-        currentPage.push({ ...unit, cont, words: [remainingWords[0]] });
+        finishCurrentPage();
+        continue;
+      }
+
+      if (!fitsWords(1)) {
+        currentPage.push({ ...unit, cont, topicStart, words: [remainingWords[0]] });
         wordPointer += 1;
         continue;
       }
@@ -377,9 +500,38 @@ function paginateLessonUnits(lessonData, box, maxH, maxW, imagesStatus = {}) {
         fittingCount = low;
       }
 
-      currentPage.push({ ...unit, cont, words: remainingWords.slice(0, fittingCount) });
+      currentPage.push({ ...unit, cont, topicStart, words: remainingWords.slice(0, fittingCount) });
       wordPointer += fittingCount;
       if (wordPointer < unit.words.length) finishCurrentPage();
+    }
+  }
+
+  if (pendingImages.length) {
+    const lastPage = pages[pages.length - 1];
+    const target = pageHasText(currentPage) ? currentPage : lastPage?.elements;
+    if (target && pageHasText(target)) {
+      let insertIndex = target.length - 1;
+      while (insertIndex >= 0 && target[insertIndex].type !== 'paragraph') insertIndex -= 1;
+
+      while (pendingImages.length) {
+        const beforeElements = target.slice(0, insertIndex);
+        const afterElements = target.slice(insertIndex);
+        const fittedImages = resizeImagesToFit(pendingImages, beforeElements, 24, afterElements);
+        if (fittedImages) {
+          target.splice(insertIndex, 0, ...fittedImages);
+          pendingImages = [];
+          break;
+        }
+        const firstImage = resizeImagesToFit([pendingImages[0]], beforeElements, 24, afterElements);
+        if (firstImage) {
+          target.splice(insertIndex, 0, ...firstImage);
+          insertIndex += firstImage.length;
+        }
+        pendingImages = pendingImages.slice(1);
+      }
+      if (target === lastPage?.elements) {
+        lastPage.elements = orderPageElements(target);
+      }
     }
   }
 
@@ -402,8 +554,8 @@ export function getImagePageNumbers(lesson, imagesStatus = {}) {
     display: 'flow-root',
     fontFamily: FONTS[0].family,
     fontSize: '18px',
-    lineHeight: '1.4',
-    textAlign: 'justify',
+    lineHeight: '1.55',
+    textAlign: 'left',
     textRendering: 'optimizeLegibility',
     hyphens: 'auto',
     WebkitHyphens: 'auto',
@@ -1078,9 +1230,8 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
     const urls = [];
     darslar.forEach((d) => {
       (d.bloklar || []).forEach((b) => {
-        if (b.tur === 'rasm' && b.url && typeof b.url === 'string' && b.url.trim()) {
-          urls.push(b.url.trim());
-        }
+        const url = b.tur === 'rasm' ? getImageUrl(b) : '';
+        if (url) urls.push(url);
       });
     });
 
@@ -1216,9 +1367,9 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
   const textStyle = useMemo(() => ({
     fontFamily: fontObj.family,
     fontSize: settings.fontSize,
-    lineHeight: 1.4,
+    lineHeight: 1.55,
     color: theme.text,
-    textAlign: 'justify',
+    textAlign: 'left',
     textRendering: 'optimizeLegibility',
     hyphens: 'auto',
     WebkitHyphens: 'auto',
@@ -1246,8 +1397,8 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
     Object.assign(box.style, {
       fontFamily: fontObj.family,
       fontSize: settings.fontSize + 'px',
-      lineHeight: '1.4',
-      textAlign: 'justify',
+      lineHeight: '1.55',
+      textAlign: 'left',
       textRendering: 'optimizeLegibility',
       hyphens: 'auto',
       WebkitHyphens: 'auto',
@@ -1680,8 +1831,9 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
           ...textStyle,
           textIndent: el.cont ? 0 : '1.5em',
           margin: 0,
-          marginBottom: 4,
-          textAlign: 'justify',
+          marginBottom: 10,
+          textAlign: 'left',
+          clear: el.topicStart ? 'right' : undefined,
         }}
       >
         {el.words.map((w, wi) => {
@@ -1725,12 +1877,11 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
         <div
           key={`img-${elIdx}`}
           style={{
-            width: '100%',
-            margin: '8px 0',
-            display: 'flex',
-            justifyContent: 'center',
-            alignItems: 'flex-start',
-            gap: group.images.length > 1 ? 8 : 0,
+            width: '48%',
+            maxWidth: 180,
+            float: 'right',
+            margin: '4px 0 10px 14px',
+            display: 'block',
             boxSizing: 'border-box',
           }}
         >
@@ -1738,7 +1889,14 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
             const status = imagesStatus[image.url];
             if (status?.error) return null;
             return (
-              <div key={image.key} style={{ flex: '1 1 0', minWidth: 0, textAlign: 'center' }}>
+              <div
+                key={image.key}
+                style={{
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  textAlign: 'center',
+                }}
+              >
                 <img
                   src={image.url}
                   alt={image.izoh || ''}
@@ -1749,7 +1907,7 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
                     }));
                   }}
                   style={{
-                    width: 'auto',
+                    width: '100%',
                     maxWidth: '100%',
                     maxHeight: `${image.maxImgH}px`,
                     height: 'auto',
@@ -1763,11 +1921,11 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
                   <div
                     style={{
                       fontFamily: SANS,
-                      fontSize: 12,
+                      fontSize: 11,
                       opacity: 0.65,
                       marginTop: 2,
                       textAlign: 'center',
-                      lineHeight: 1.3,
+                      lineHeight: 1.25,
                       color: theme.text,
                     }}
                   >
