@@ -1401,7 +1401,11 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
   const handleSaveSelection = useCallback(() => {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed) return;
-    const text = sel.toString().replace(/\u00AD/g, '').trim();
+    const text = sel.toString()
+      .replace(/\u00AD/g, '')
+      .replace(/[ \t]+/g, ' ')
+      .replace(/\r?\n/g, ' ')
+      .trim();
     if (!text) return;
 
     const scr = screens[screenIndex];
@@ -1419,16 +1423,42 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
     let blockIndex = -1;
     let blockStart = -1;
     let normalizedBlock = '';
+    let cumulativeWordCount = 0;
     for (let index = 0; index < textBlocks.length; index += 1) {
-      const normalized = normalizeLessonText(textBlocks[index].qiymat || '');
-      const match = normalized.indexOf(text);
-      if (match >= 0) {
-        block = textBlocks[index];
-        blockIndex = index;
-        blockStart = match;
-        normalizedBlock = normalized;
-        break;
+      const normalized = normalizeLessonText(textBlocks[index].qiymat || '')
+        .replace(/^\[rasm\d+\]$/gm, '')
+        .replace(/\r?\n/g, ' ')
+        .replace(/[ \t]+/g, ' ')
+        .trim();
+      const wordCount = normalized.match(/\S+/g)?.length || 0;
+      if (!block && startWord >= cumulativeWordCount && startWord < cumulativeWordCount + wordCount) {
+        const localStartWord = startWord - cumulativeWordCount;
+        const blockWords = normalized.match(/\S+/g) || [];
+        let approximateChar = 0;
+        for (let wordIndex = 0; wordIndex < localStartWord && wordIndex < blockWords.length; wordIndex += 1) {
+          approximateChar += blockWords[wordIndex].length + 1;
+        }
+        let match = normalized.indexOf(text);
+        let bestMatch = match;
+        let bestDistance = match >= 0 ? Math.abs(match - approximateChar) : Number.POSITIVE_INFINITY;
+        while (match >= 0) {
+          match = normalized.indexOf(text, match + Math.max(1, text.length));
+          if (match >= 0) {
+            const distance = Math.abs(match - approximateChar);
+            if (distance < bestDistance) {
+              bestMatch = match;
+              bestDistance = distance;
+            }
+          }
+        }
+        if (bestMatch >= 0) {
+          block = textBlocks[index];
+          blockIndex = index;
+          blockStart = bestMatch;
+          normalizedBlock = normalized;
+        }
       }
+      cumulativeWordCount += wordCount;
     }
     if (!block) {
       window.alert('Belgilangan matn blok topilmadi');
@@ -1537,7 +1567,8 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
         .filter((block) => block.tur === 'matn')
         .map((block) => normalizeLessonText(block.qiymat || '').replace(/^\[rasm\d+\]$/gm, ''))
         .join('\n\n');
-      const matchIndex = normalizedText.indexOf(item.matn || item.text || '');
+      const itemText = String(item.matn || item.text || '').replace(/\u00AD/g, '').trim();
+      let matchIndex = normalizedText.indexOf(itemText);
       if (matchIndex < 0) return null;
       const before = normalizedText.slice(0, matchIndex).match(/\S+/g) || [];
       const matched = (item.matn || item.text || '').match(/\S+/g) || [];
