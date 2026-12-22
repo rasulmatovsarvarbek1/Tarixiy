@@ -38,15 +38,15 @@ import {
   normalizeHighlightColor,
 } from '../lib/highlights';
 import { normalizeLessonText } from '../lib/lessonText';
+import { syllabify } from '../lib/uzbekSyllabify';
 import { useLanguage } from '../lib/language';
 import { qoshFaollik } from '../lib/faollik';
+import { paginate } from '../lib/readingPagination';
 
 /* ═══════════════════════════════════════ CONSTANTS ═══════════════════════════════════════ */
 
 const PAD_X = 20;
-const PAD_TOP = 68;
-const PAD_BOTTOM = 92;
-const SAFETY = 2;
+const JUSTIFY_TEXT = true;
 
 const ORANGE = '#E8650A';
 const YELLOW = '#F2A100';
@@ -97,9 +97,6 @@ function createImageGroup(imageBlocks, imagesStatus, includeEmptyAnchors = false
       key,
       url,
       izoh: block.izoh ? String(block.izoh).trim() : '',
-      joy: ['yuqori', 'orta', 'past'].includes(block.joy || block.joylashuv)
-        ? (block.joy || block.joylashuv)
-        : 'orta',
     };
   });
   const images = entries.filter((image) => image.url && !imagesStatus[image.url]?.error);
@@ -108,7 +105,6 @@ function createImageGroup(imageBlocks, imagesStatus, includeEmptyAnchors = false
     type: 'imageGroup',
     keys: entries.map((entry) => entry.key),
     images,
-    joy: entries[0]?.joy || 'orta',
   };
 }
 
@@ -177,7 +173,7 @@ function prepareLessonData(lesson, imagesStatus = {}, includeEmptyAnchors = fals
       const key = imageKeysByBlock.get(block);
       if (anchoredKeys.has(key)) return;
       const group = createImageGroup([{ block, key }], imagesStatus, includeEmptyAnchors);
-      if (group) units.push(group);
+      if (group) units.push({ type: 'imageAnchor', imageKey: key });
       return;
     }
     if (block.tur !== 'matn') return;
@@ -205,364 +201,28 @@ function prepareLessonData(lesson, imagesStatus = {}, includeEmptyAnchors = fals
         .map((key) => imageBlocks.get(key));
       anchoredImages.forEach((imageBlock) => {
         const group = createImageGroup([imageBlock], imagesStatus, includeEmptyAnchors);
-        if (group) units.push({ ...group, joy: 'orta' });
+        if (group) units.push({ type: 'imageAnchor', imageKey: imageBlock.key });
       });
     }
   });
 
-  return { lesson, units, totalWords: globalWordIndex };
-}
+  const textUnits = units.filter((unit) => (
+    unit.type === 'paragraph' || unit.type === 'imageAnchor'
+  ));
+  const uniqueImages = Array.from(imageBlocks.values())
+    .map(({ block, key }) => ({
+      key,
+      url: getImageUrl(block),
+      izoh: block.izoh ? String(block.izoh).trim() : '',
+    }))
+    .filter((image) => image.url);
 
-function orderPageElements(elements) {
-  const top = [];
-  const flowing = [];
-  const bottom = [];
-  elements.forEach((element) => {
-    if (element.type === 'imageGroup' && element.joy === 'yuqori') top.push(element);
-    else if (element.type === 'imageGroup' && element.joy === 'past') bottom.push(element);
-    else flowing.push(element);
-  });
-  return [...top, ...flowing, ...bottom];
-}
-
-/** Sahifalash: yashirin o'lchov elementi yordamida matn va rasmlarni sahifalarga bo'lish */
-function paginateLessonUnits(lessonData, box, maxH, maxW, imagesStatus = {}) {
-  const { units } = lessonData;
-  if (!units?.length) return [];
-
-  const maxImageHeight = () => Math.max(1, Math.min(220, maxH - 40));
-
-  const createMeasureImageElement = (group) => {
-    const wrap = document.createElement('div');
-    wrap.style.width = '100%';
-    wrap.style.margin = '4px 0 14px';
-    wrap.style.display = 'block';
-    wrap.style.boxSizing = 'border-box';
-
-    group.images.forEach((image) => {
-      const status = imagesStatus[image.url];
-      let renderedH = image.maxImgH;
-      if (status?.width && status?.height) {
-        renderedH = Math.min(image.maxImgH, Math.round(maxW * (status.height / status.width)));
-      }
-
-      const item = document.createElement('div');
-      item.style.width = '100%';
-      item.style.textAlign = 'center';
-      item.style.boxSizing = 'border-box';
-      const img = document.createElement('div');
-      img.style.width = '100%';
-      img.style.height = `${renderedH}px`;
-      img.style.borderRadius = '12px';
-      item.appendChild(img);
-
-      if (image.izoh) {
-        const caption = document.createElement('div');
-        caption.style.fontFamily = SANS;
-        caption.style.fontSize = '11px';
-        caption.style.lineHeight = '1.25';
-        caption.style.marginTop = '2px';
-        caption.textContent = image.izoh;
-        item.appendChild(caption);
-      }
-      wrap.appendChild(item);
-    });
-    return wrap;
+  return {
+    lesson,
+    units: textUnits,
+    images: uniqueImages,
+    totalWords: globalWordIndex,
   };
-
-  const createMeasureParagraphElement = (words, cont) => {
-    const paragraph = document.createElement('p');
-    paragraph.style.margin = '0 0 14px';
-    paragraph.style.textIndent = cont ? '0' : '1.5em';
-    paragraph.style.textAlign = 'left';
-    paragraph.style.lineHeight = '1.6';
-    words.forEach((word, index) => {
-      if (index > 0) paragraph.appendChild(document.createTextNode(' '));
-      const span = document.createElement('span');
-      span.textContent = word.word;
-      if (word.bold) span.style.fontWeight = '700';
-      if (word.italic) span.style.fontStyle = 'italic';
-      paragraph.appendChild(span);
-    });
-    return paragraph;
-  };
-
-  const testFit = (elements) => {
-    box.textContent = '';
-    orderPageElements(elements).forEach((element) => {
-      if (element.type === 'imageGroup') {
-        if (!element.images.length) return;
-        box.appendChild(createMeasureImageElement(element));
-      } else if (element.type === 'paragraph') {
-        box.appendChild(createMeasureParagraphElement(element.words, element.cont));
-      }
-    });
-    return box.scrollHeight <= box.clientHeight;
-  };
-
-  const finalizePage = (elements) => {
-    let startWord = 0;
-    let wordCount = 0;
-    let foundWord = false;
-    for (const element of elements) {
-      if (element.type === 'paragraph' && element.words.length > 0) {
-        if (!foundWord) {
-          startWord = element.words[0].globalWordIndex;
-          foundWord = true;
-        }
-        wordCount += element.words.length;
-      }
-    }
-    return { elements: orderPageElements(elements), startWord, wordCount };
-  };
-
-  const pages = [];
-  let currentPage = [];
-  let pendingImages = [];
-  const pageHasText = (elements) => elements.some(
-    (element) => element.type === 'paragraph' && element.words.length > 0,
-  );
-  const resizeImagesToFit = (images, beforeElements, minimumHeight = 24, afterElements = []) => {
-    let resized = images;
-    const fits = () => testFit([...beforeElements, ...resized, ...afterElements]);
-    if (fits()) return resized;
-
-    while (resized.some((group) => group.images.some((image) => image.maxImgH > minimumHeight))) {
-      resized = resized.map((group) => ({
-        ...group,
-        images: group.images.map((image) => ({
-          ...image,
-          maxImgH: Math.max(minimumHeight, Math.floor(image.maxImgH * 0.8)),
-        })),
-      }));
-      if (fits()) return resized;
-    }
-
-    return fits() ? resized : null;
-  };
-  const finishCurrentPage = () => {
-    if (pageHasText(currentPage)) pages.push(finalizePage(currentPage));
-    else pendingImages = [...currentPage.filter((element) => element.type === 'imageGroup'), ...pendingImages];
-    currentPage = [];
-  };
-
-  for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
-    const unit = units[unitIndex];
-    if (unit.type === 'imageGroup') {
-      const imageGroup = {
-        ...unit,
-        joy: 'orta',
-        images: unit.images.map((image) => ({
-          ...image,
-          maxImgH: maxImageHeight(),
-        })),
-      };
-      if (!imageGroup.images.length) continue;
-      const nextTextUnit = units.slice(unitIndex + 1).find(
-        (nextUnit) => nextUnit.type === 'paragraph' && nextUnit.words.length,
-      );
-      if (pageHasText(currentPage) && nextTextUnit) {
-        const previewText = {
-          ...nextTextUnit,
-          words: nextTextUnit.words.slice(0, Math.min(6, nextTextUnit.words.length)),
-        };
-        const fittedImage = resizeImagesToFit([imageGroup], currentPage, 120, [previewText]);
-        if (fittedImage) currentPage.push(...fittedImage);
-        else pendingImages.push(imageGroup);
-      } else {
-        pendingImages.push(imageGroup);
-      }
-      continue;
-    }
-
-    let wordPointer = 0;
-    while (wordPointer < unit.words.length) {
-      const remainingWords = unit.words.slice(wordPointer);
-      const cont = unit.cont || wordPointer > 0;
-      if (pendingImages.length) {
-        const placeImagesWithText = (images, beforeElements, minimumHeight) => {
-          for (let requiredWords = Math.min(6, remainingWords.length); requiredWords > 0; requiredWords -= 1) {
-            const requiredText = {
-              ...unit,
-              cont,
-              words: remainingWords.slice(0, requiredWords),
-            };
-            const fittedImages = resizeImagesToFit(images, beforeElements, minimumHeight, [requiredText]);
-            if (!fittedImages) continue;
-
-            const fitsWords = (count) => testFit([
-              ...beforeElements,
-              ...fittedImages,
-              { ...unit, cont, words: remainingWords.slice(0, count) },
-            ]);
-            let fittingCount = remainingWords.length;
-            if (!fitsWords(fittingCount)) {
-              let low = requiredWords;
-              let high = fittingCount;
-              while (low < high) {
-                const middle = Math.ceil((low + high) / 2);
-                if (fitsWords(middle)) low = middle;
-                else high = middle - 1;
-              }
-              fittingCount = low;
-            }
-
-            currentPage.push(
-              ...fittedImages,
-              { ...unit, cont, words: remainingWords.slice(0, fittingCount) },
-            );
-            pendingImages = pendingImages.slice(images.length);
-            wordPointer += fittingCount;
-            if (wordPointer < unit.words.length) finishCurrentPage();
-            return true;
-          }
-          return false;
-        };
-
-        if (pageHasText(currentPage)) {
-          if (placeImagesWithText(pendingImages, currentPage, 120)) continue;
-          if (pendingImages.length > 1 && placeImagesWithText([pendingImages[0]], currentPage, 120)) continue;
-          finishCurrentPage();
-        }
-
-        if (placeImagesWithText(pendingImages, [], 24)) continue;
-        if (pendingImages.length > 1 && placeImagesWithText([pendingImages[0]], [], 24)) continue;
-        pendingImages = pendingImages.slice(1);
-        continue;
-      }
-
-      const fitsWords = (count) => testFit([
-        ...currentPage,
-        { ...unit, cont, words: remainingWords.slice(0, count) },
-      ]);
-
-      if (fitsWords(remainingWords.length)) {
-        currentPage.push({ ...unit, cont, words: remainingWords });
-        wordPointer = unit.words.length;
-        continue;
-      }
-
-      if (currentPage.length) {
-        if (fitsWords(1)) {
-          let low = 1;
-          let high = remainingWords.length;
-          while (low < high) {
-            const middle = Math.ceil((low + high) / 2);
-            if (fitsWords(middle)) low = middle;
-            else high = middle - 1;
-          }
-          currentPage.push({ ...unit, cont, words: remainingWords.slice(0, low) });
-          wordPointer += low;
-          if (wordPointer < unit.words.length) finishCurrentPage();
-          continue;
-        }
-        finishCurrentPage();
-        continue;
-      }
-
-      if (!fitsWords(1)) {
-        currentPage.push({ ...unit, cont, words: [remainingWords[0]] });
-        wordPointer += 1;
-        continue;
-      }
-
-      let fittingCount = remainingWords.length;
-      if (!fitsWords(fittingCount)) {
-        let low = 1;
-        let high = fittingCount;
-        while (low < high) {
-          const middle = Math.ceil((low + high) / 2);
-          if (fitsWords(middle)) low = middle;
-          else high = middle - 1;
-        }
-        fittingCount = low;
-      }
-
-      currentPage.push({ ...unit, cont, words: remainingWords.slice(0, fittingCount) });
-      wordPointer += fittingCount;
-      if (wordPointer < unit.words.length) finishCurrentPage();
-    }
-  }
-
-  if (pendingImages.length) {
-    const lastPage = pages[pages.length - 1];
-    const target = pageHasText(currentPage) ? currentPage : lastPage?.elements;
-    if (target && pageHasText(target)) {
-      let insertIndex = target.length - 1;
-      while (insertIndex >= 0 && target[insertIndex].type !== 'paragraph') insertIndex -= 1;
-
-      while (pendingImages.length) {
-        const beforeElements = target.slice(0, insertIndex);
-        const afterElements = target.slice(insertIndex);
-        const fittedImages = resizeImagesToFit(pendingImages, beforeElements, 24, afterElements);
-        if (fittedImages) {
-          target.splice(insertIndex, 0, ...fittedImages);
-          pendingImages = [];
-          break;
-        }
-        const firstImage = resizeImagesToFit([pendingImages[0]], beforeElements, 24, afterElements);
-        if (firstImage) {
-          target.splice(insertIndex, 0, ...firstImage);
-          insertIndex += firstImage.length;
-        }
-        pendingImages = pendingImages.slice(1);
-      }
-      if (target === lastPage?.elements) {
-        lastPage.elements = orderPageElements(target);
-      }
-    }
-  }
-
-  finishCurrentPage();
-  box.textContent = '';
-  return pages;
-}
-
-export function getImagePageNumbers(lesson, imagesStatus = {}) {
-  if (typeof document === 'undefined') return {};
-  const box = document.createElement('div');
-  Object.assign(box.style, {
-    position: 'fixed',
-    left: '-10000px',
-    top: '0',
-    visibility: 'hidden',
-    pointerEvents: 'none',
-    boxSizing: 'content-box',
-    width: `${Math.max(1, Math.min(window.innerWidth, 430) - PAD_X * 2)}px`,
-    height: `${Math.max(1, window.innerHeight - PAD_TOP - PAD_BOTTOM - SAFETY)}px`,
-    overflow: 'hidden',
-    display: 'flow-root',
-    fontFamily: FONTS[0].family,
-    fontSize: '18px',
-    lineHeight: '1.6',
-    textAlign: 'left',
-    textRendering: 'optimizeLegibility',
-    hyphens: 'auto',
-    WebkitHyphens: 'auto',
-    overflowWrap: 'break-word',
-    wordBreak: 'normal',
-  });
-  document.body.appendChild(box);
-  try {
-    const pages = paginateLessonUnits(
-      prepareLessonData(lesson, imagesStatus, true),
-      box,
-      box.clientHeight,
-      box.clientWidth,
-      imagesStatus,
-    );
-    const pageNumbers = {};
-    pages.forEach((page, pageIndex) => {
-      page.elements.forEach((element) => {
-        if (element.type === 'imageGroup') {
-          element.keys.forEach((key) => { pageNumbers[key] = pageIndex + 1; });
-        }
-      });
-    });
-    return pageNumbers;
-  } finally {
-    box.remove();
-  }
 }
 
 /** O'ziga xos id yaratish */
@@ -1165,8 +825,11 @@ export default function BookReader({ level, lessons, onClose, onFinish, ...props
 function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
   const { language, t } = useLanguage();
   const areaRef = useRef(null);
-  const measureRef = useRef(null);
-  const rafRef = useRef(0);
+  const columnViewportRef = useRef(null);
+  const columnContentRef = useRef(null);
+  const columnPageRef = useRef(0);
+  const columnLayoutRef = useRef({ pageCount: 1, pageStarts: [0], lessonIndex: null });
+  const pendingWordRef = useRef(null);
   const touchRef = useRef(null);
   const debounceRef = useRef(null);
   const lastTouchTimeRef = useRef(0);
@@ -1251,6 +914,11 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
   // screens = [ { type: 'cover', lessonIndex } | { type: 'text', lessonIndex, page } ]
   const [screens, setScreens] = useState([]);
   const [screenIndex, setScreenIndex] = useState(0);
+  const [columnPageIndex, setColumnPageIndex] = useState(0);
+  const [columnFrame, setColumnFrame] = useState({ width: 0, height: 0 });
+  const [columnLayout, setColumnLayout] = useState({ pageCount: 1, pageStarts: [0] });
+  const [readingPages, setReadingPages] = useState([]);
+  const currentScreen = screens[screenIndex] || null;
 
   // Panel ko'rinishi
   const [panelVisible, setPanelVisible] = useState(false);
@@ -1343,73 +1011,44 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
     });
   }, [darslar, allSaved]);
 
+  const lineHeightPx = Math.max(1, Math.round(settings.fontSize * 1.65));
+  const columnContentHeight = Math.floor(columnFrame.height / lineHeightPx) * lineHeightPx;
+  const columnVerticalInset = (columnFrame.height - columnContentHeight) / 2;
+
   // ─── textStyle (settings ga bog'liq) ───
   const textStyle = useMemo(() => ({
     fontFamily: fontObj.family,
-    fontSize: settings.fontSize,
-    lineHeight: 1.6,
+    fontSize: `clamp(16px, ${settings.fontSize}px, 22.5px)`,
+    lineHeight: 'var(--lh)',
     color: theme.text,
-    textAlign: 'left',
+    textAlign: JUSTIFY_TEXT ? 'justify' : 'left',
+    textJustify: JUSTIFY_TEXT ? 'inter-word' : 'auto',
+    textAlignLast: JUSTIFY_TEXT ? 'left' : 'auto',
     textRendering: 'optimizeLegibility',
-    hyphens: 'auto',
-    WebkitHyphens: 'auto',
+    hyphens: JUSTIFY_TEXT ? 'manual' : 'none',
+    WebkitHyphens: JUSTIFY_TEXT ? 'manual' : 'none',
     overflowWrap: 'break-word',
     wordBreak: 'normal',
     margin: 0,
     padding: 0,
   }), [fontObj.family, settings.fontSize, theme.text]);
 
-  // ─── Sahifalarni hisoblash ───
+  // ─── Cover va dars oqimi uchun ekranlar ───
   const compute = useCallback(() => {
-    const area = areaRef.current;
-    const box = measureRef.current;
-    if (!area || !box) return;
-
-    const w = area.clientWidth;
-    const h = area.clientHeight;
-    if (!w || !h) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = requestAnimationFrame(() => compute());
-      return;
-    }
-
-    // O'lchov elementiga shrift va o'lcham berish
-    Object.assign(box.style, {
-      fontFamily: fontObj.family,
-      fontSize: settings.fontSize + 'px',
-      lineHeight: '1.6',
-      textAlign: 'left',
-      textRendering: 'optimizeLegibility',
-      hyphens: 'auto',
-      WebkitHyphens: 'auto',
-      overflowWrap: 'break-word',
-      wordBreak: 'normal',
-      width: `${w - PAD_X * 2}px`,
-      display: 'flow-root',
-    });
-
-    const maxH = Math.max(1, h - PAD_TOP - PAD_BOTTOM - SAFETY);
-    const maxW = w - PAD_X * 2;
-    Object.assign(box.style, {
-      height: `${maxH}px`,
-      overflow: 'hidden',
-    });
-
     const newScreens = [];
     lessonsData.forEach((ld, li) => {
-      // 3. MUQOVA SAHIFASI (har dars boshida)
       newScreens.push({ type: 'cover', lessonIndex: li });
-
-      // 4 & 5. MATN VA RASM SAHIFALARI
-      const pages = paginateLessonUnits(ld, box, maxH, maxW, imagesStatus);
-      pages.forEach((p) => newScreens.push({ type: 'text', lessonIndex: li, page: p }));
+      if (ld.units.length) {
+        newScreens.push({
+          type: 'text',
+          lessonIndex: li,
+          page: { startWord: 0, wordCount: ld.totalWords, elements: ld.units },
+        });
+      }
     });
-    // 6. Level oxirgi darsining oxirida hech narsa qo'shma
-
-    box.textContent = '';
     setScreens(newScreens);
     return newScreens;
-  }, [lessonsData, fontObj.family, settings.fontSize, imagesStatus]);
+  }, [lessonsData]);
 
   // ─── Saqlangan joyga o'tish (wordIndex bo'yicha) ───
   const findScreenByLessonAndWord = useCallback((scr, lessonIdx, wordIdx) => {
@@ -1446,38 +1085,170 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
       }
       if (target?.levelId && String(target.levelId) === String(levelId)) {
         window.sessionStorage.removeItem('tarixiy-open-highlight');
-        const idx = findScreenByLessonAndWord(newScreens, Number(target.lessonIndex || 0), Number(target.wordIndex || 0));
+        const lessonIndex = Number(target.lessonIndex || 0);
+        const wordIndex = Number(target.wordIndex || 0);
+        pendingWordRef.current = { lessonIndex, wordIndex };
+        const idx = findScreenByLessonAndWord(newScreens, lessonIndex, wordIndex);
+        columnPageRef.current = 0;
+        setColumnPageIndex(0);
         setScreenIndex(Math.max(0, idx));
       } else if (saved) {
+        pendingWordRef.current = {
+          lessonIndex: saved.lessonIndex,
+          wordIndex: saved.wordIndex,
+        };
         const idx = findScreenByLessonAndWord(newScreens, saved.lessonIndex, saved.wordIndex);
+        columnPageRef.current = 0;
+        setColumnPageIndex(0);
         setScreenIndex(Math.max(0, idx));
       } else {
+        columnPageRef.current = 0;
+        setColumnPageIndex(0);
         setScreenIndex(0);
       }
     };
 
     run();
 
-    const loadFonts = async () => {
-      try {
-        await document.fonts.load(`${settings.fontSize}px "${settings.fontFamily}"`);
-        if (!cancelled) run();
-      } catch { /* */ }
-    };
-    loadFonts();
-
-    let ro;
-    if (typeof ResizeObserver !== 'undefined' && areaRef.current) {
-      ro = new ResizeObserver(() => { if (!cancelled) run(); });
-      ro.observe(areaRef.current);
-    }
-
     return () => {
       cancelled = true;
-      cancelAnimationFrame(rafRef.current);
-      if (ro) ro.disconnect();
     };
-  }, [compute, levelId, findScreenByLessonAndWord, settings.fontSize, settings.fontFamily]);
+  }, [compute, levelId, findScreenByLessonAndWord]);
+
+  useLayoutEffect(() => {
+    const viewport = columnViewportRef.current;
+    if (!viewport) return undefined;
+
+    const updateFrame = () => {
+      const next = { width: viewport.clientWidth, height: viewport.clientHeight };
+      setColumnFrame((current) => (
+        current.width === next.width && current.height === next.height ? current : next
+      ));
+    };
+
+    updateFrame();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', updateFrame);
+      return () => window.removeEventListener('resize', updateFrame);
+    }
+
+    const observer = new ResizeObserver(updateFrame);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const viewport = columnViewportRef.current;
+    const content = columnContentRef.current;
+    if (!viewport || !content || !columnFrame.width || !columnFrame.height) return;
+    if (currentScreen?.type !== 'text') return;
+
+    const N = Math.floor(columnContentHeight / lineHeightPx);
+    const T = Math.max(1, Math.ceil(content.scrollHeight / lineHeightPx));
+    const lesson = lessonsData[currentScreen.lessonIndex];
+    const images = lesson?.images || [];
+    const contentTop = content.getBoundingClientRect().top;
+    const anchorEntries = Array.from(content.querySelectorAll('[data-image-anchor]'))
+      .map((anchor) => {
+        const key = anchor.dataset.imageAnchor;
+        const rect = anchor.getBoundingClientRect();
+        const imageIndex = images.findIndex((image) => String(image.key) === String(key));
+        if (imageIndex < 0) return null;
+        const line = Math.max(0, Math.min(T, Math.floor(
+          (rect.top - contentTop) / lineHeightPx,
+        )));
+        return { imageIndex, line };
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.line - b.line || a.imageIndex - b.imageIndex);
+    const placedIndexes = new Set(anchorEntries.map((entry) => entry.imageIndex));
+    const fallbackImages = images
+      .map((image, imageIndex) => ({ image, imageIndex }))
+      .filter(({ imageIndex }) => !placedIndexes.has(imageIndex));
+    fallbackImages.forEach(({ imageIndex }, fallbackIndex) => {
+      anchorEntries.push({
+        imageIndex,
+        line: images.length === 1
+          ? T
+          : Math.floor(((fallbackIndex + 1) * T) / (fallbackImages.length + 1)),
+      });
+    });
+    const starts = anchorEntries
+      .map((entry) => entry.line)
+      .sort((a, b) => a - b);
+    const pages = paginate(T, N, 6, starts);
+    const imageIndicesByStart = new Map();
+    anchorEntries.forEach((entry) => {
+      const existing = imageIndicesByStart.get(entry.line) || [];
+      existing.push(entry.imageIndex);
+      imageIndicesByStart.set(entry.line, existing);
+    });
+    pages.forEach((page) => {
+      page.top = page.top.flatMap((line) => imageIndicesByStart.get(line) || []);
+      page.bottom = page.bottom.flatMap((line) => imageIndicesByStart.get(line) || []);
+    });
+    const pageStarts = pages.map((page) => page.a);
+
+    if (import.meta.env.DEV) {
+      console.debug(
+        '[BookReader] sahifa pastidagi bo‘sh joy',
+        pages.map((page, index) => ({
+          page: index + 1,
+          textLines: page.end - page.a,
+          zoneLines: page.top.length || page.bottom.length ? page.K : 0,
+          lastPage: index === pages.length - 1,
+        })),
+      );
+    }
+
+    const previousLayout = columnLayoutRef.current;
+    const progressRatio = previousLayout.lessonIndex === currentScreen.lessonIndex
+      && previousLayout.pageCount > 1
+      ? columnPageRef.current / (previousLayout.pageCount - 1)
+      : 0;
+    let nextPageIndex = pages.length ? Math.round(progressRatio * (pages.length - 1)) : 0;
+    const pendingWord = pendingWordRef.current;
+    if (pendingWord && pendingWord.lessonIndex === currentScreen.lessonIndex) {
+      nextPageIndex = 0;
+      pageStarts.forEach((start, index) => {
+        if (start <= pendingWord.wordIndex) nextPageIndex = index;
+      });
+      pendingWordRef.current = null;
+    }
+
+    nextPageIndex = Math.max(0, Math.min(pages.length - 1, nextPageIndex));
+    columnPageRef.current = nextPageIndex;
+    columnLayoutRef.current = {
+      pageCount: pages.length,
+      pageStarts,
+      lessonIndex: currentScreen.lessonIndex,
+    };
+    setReadingPages(pages);
+    setColumnLayout({ pageCount: pages.length, pageStarts });
+    setColumnPageIndex(nextPageIndex);
+  }, [
+    columnFrame,
+    columnContentHeight,
+    lineHeightPx,
+    currentScreen?.lessonIndex,
+    currentScreen?.type,
+    lessonsData,
+    imagesStatus,
+    settings.fontFamily,
+    settings.fontSize,
+  ]);
+
+  useEffect(() => {
+    let active = true;
+    if (document.fonts?.ready) {
+      document.fonts.ready.then(() => {
+        if (active) {
+          setColumnFrame((frame) => ({ ...frame }));
+        }
+      });
+    }
+    return () => { active = false; };
+  }, [settings.fontFamily, settings.fontSize, currentScreen?.lessonIndex]);
 
   // ─── Settings o'zgarganda qayta hisoblash va joyni saqlash ───
   const handleSettingsChange = useCallback((newSettings) => {
@@ -1572,21 +1343,44 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
       if (scr.type === 'cover') {
         saveProgress(levelId, { lessonIndex: scr.lessonIndex, wordIndex: -1 });
       } else if (scr.type === 'text' && scr.page) {
-        saveProgress(levelId, { lessonIndex: scr.lessonIndex, wordIndex: scr.page.startWord });
+        saveProgress(levelId, {
+          lessonIndex: scr.lessonIndex,
+          wordIndex: columnLayout.pageStarts[columnPageIndex] ?? scr.page.startWord,
+        });
       }
     }, 300);
     return () => clearTimeout(debounceRef.current);
-  }, [screenIndex, screens, levelId]);
+  }, [screenIndex, screens, levelId, columnLayout.pageStarts, columnPageIndex]);
 
   // ─── Navigatsiya ───
   const totalScreens = screens.length;
-  const goPrev = useCallback(() => setScreenIndex((i) => Math.max(0, i - 1)), []);
+  const setColumnPage = useCallback((pageIndex) => {
+    const nextPage = Math.max(0, Math.min(columnLayoutRef.current.pageCount - 1, pageIndex));
+    columnPageRef.current = nextPage;
+    setColumnPageIndex(nextPage);
+  }, []);
+  const goPrev = useCallback(() => {
+    if (currentScreen?.type === 'text' && columnPageRef.current > 0) {
+      setColumnPage(columnPageRef.current - 1);
+      return;
+    }
+    setColumnPage(0);
+    setScreenIndex((i) => Math.max(0, i - 1));
+  }, [currentScreen?.type, setColumnPage]);
   const goNext = useCallback(
     () => {
       lastReadingInteractionRef.current = Date.now();
-      setScreenIndex((i) => Math.min(Math.max(totalScreens - 1, 0), i + 1));
+      if (currentScreen?.type === 'text'
+        && columnPageRef.current < columnLayoutRef.current.pageCount - 1) {
+        setColumnPage(columnPageRef.current + 1);
+        return;
+      }
+      if (screenIndex < totalScreens - 1) {
+        setColumnPage(0);
+        setScreenIndex((index) => Math.min(Math.max(totalScreens - 1, 0), index + 1));
+      }
     },
-    [totalScreens]
+    [currentScreen?.type, screenIndex, setColumnPage, totalScreens]
   );
 
   // ─── Har bir darsning muqovasi ekrani indeksi (slider nuqtalari uchun) ───
@@ -1657,7 +1451,7 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
   const handleSaveSelection = useCallback(() => {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed) return;
-    const text = sel.toString().trim();
+    const text = sel.toString().replace(/\u00AD/g, '').trim();
     if (!text) return;
 
     const scr = screens[screenIndex];
@@ -1781,11 +1575,19 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
   // ─── Saved sheet dan navigatsiya ───
   const handleSavedNavigate = useCallback((lessonIdx, wordIdx) => {
     const idx = findScreenByLessonAndWord(screens, lessonIdx, wordIdx);
+    const currentLessonIndex = screens[screenIndex]?.lessonIndex;
+    if (currentLessonIndex === lessonIdx && screens[screenIndex]?.type === 'text') {
+      let nextPage = 0;
+      columnLayout.pageStarts.forEach((start, pageIndex) => {
+        if (start <= wordIdx) nextPage = pageIndex;
+      });
+      setColumnPage(nextPage);
+    } else {
+      pendingWordRef.current = { lessonIndex: lessonIdx, wordIndex };
+      setColumnPage(0);
+    }
     setScreenIndex(Math.max(0, idx));
-  }, [screens, findScreenByLessonAndWord]);
-
-  // ─── Hozirgi ekran ───
-  const currentScreen = screens[screenIndex] || null;
+  }, [screens, screenIndex, columnLayout.pageStarts, findScreenByLessonAndWord, setColumnPage]);
 
   // ─── Sahifa elementlarini (matn va rasm) render qilish ───
   const renderPageElements = (elements, lessonIndex) => {
@@ -1810,13 +1612,12 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
 
     const renderParagraph = (el, elIdx) => (
       <p
+        lang="uz"
         key={`p-${elIdx}`}
         style={{
           ...textStyle,
           textIndent: el.cont ? 0 : '1.5em',
           margin: 0,
-          marginBottom: 14,
-          textAlign: 'left',
         }}
       >
         {el.words.map((w, wi) => {
@@ -1847,7 +1648,7 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
                   ...(w.italic ? { fontStyle: 'italic' } : {}),
                 }}
               >
-                {w.word}
+                {JUSTIFY_TEXT ? syllabify(w.word) : w.word}
               </span>
             </React.Fragment>
           );
@@ -1855,15 +1656,20 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
       </p>
     );
 
-    const renderImageGroup = (group, elIdx) => (
-      group.images.length > 0 && (
-        <div
+    const renderImageGroup = (group, elIdx) => {
+      return group.images.length > 0 && (
+        <figure
           key={`img-${elIdx}`}
+          data-reader-figure
+          data-figure-index={elIdx}
           style={{
             width: '100%',
-            margin: '4px 0 14px',
+            margin: 'var(--figure-margin, calc(var(--lh) * 0.5) 0)',
+            '--figure-image-height': `calc(var(--lh) * ${group.images.length > 1 ? 3 : 4})`,
             display: 'block',
             boxSizing: 'border-box',
+            breakInside: 'avoid',
+            pageBreakInside: 'avoid',
           }}
         >
           {group.images.map((image) => {
@@ -1890,8 +1696,7 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
                   style={{
                     width: '100%',
                     maxWidth: '100%',
-                    maxHeight: `${Math.min(image.maxImgH, 220)}px`,
-                    height: 'auto',
+                    height: 'var(--figure-image-height, calc(var(--lh) * 4))',
                     objectFit: 'cover',
                     borderRadius: 12,
                     display: 'block',
@@ -1900,13 +1705,17 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
                 />
                 {image.izoh && (
                   <div
+                    data-figure-caption
                     style={{
                       fontFamily: SANS,
-                      fontSize: 11,
+                      fontSize: 12,
                       opacity: 0.65,
-                      marginTop: 4,
+                      height: 'var(--lh)',
+                      lineHeight: 'var(--lh)',
                       textAlign: 'center',
-                      lineHeight: 1.25,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
                       color: theme.text,
                     }}
                   >
@@ -1916,16 +1725,121 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
               </div>
             );
           })}
-        </div>
-      )
-    );
+        </figure>
+      );
+    };
 
     return elements.map((el, elIdx) => {
       if (el.type === 'imageGroup') return renderImageGroup(el, elIdx);
       if (el.type === 'paragraph') return renderParagraph(el, elIdx);
+      if (el.type === 'imageAnchor') {
+        return (
+          <span
+            key={`anchor-${el.imageKey}`}
+            data-image-anchor={el.imageKey}
+            aria-hidden="true"
+            style={{
+              display: 'inline',
+              width: 0,
+              height: 0,
+              margin: 0,
+              padding: 0,
+              fontSize: 0,
+              lineHeight: 0,
+            }}
+          />
+        );
+      }
       return null;
     });
   };
+
+  const renderImageZone = (imageIndices, position = 'top') => {
+    if (!imageIndices?.length) return null;
+    const lesson = lessonsData[currentScreen?.lessonIndex];
+    const images = lesson?.images || [];
+    const viewportLines = Math.floor(columnContentHeight / lineHeightPx);
+    const narrowZone = viewportLines - 6 < 8;
+    const zoneLines = narrowZone ? 5 : 6;
+    const zoneHeight = zoneLines * lineHeightPx;
+    const imageHeight = (narrowZone ? 3 : 4) * lineHeightPx;
+    return (
+      <div
+        style={{
+          height: `${zoneHeight}px`,
+          minHeight: `${zoneHeight}px`,
+          display: 'flex',
+          alignItems: 'flex-start',
+          justifyContent: 'center',
+          gap: 8,
+          ...(position === 'top'
+            ? { paddingBottom: `${lineHeightPx}px`, paddingTop: 0 }
+            : { paddingTop: `${lineHeightPx}px`, paddingBottom: 0 }),
+          boxSizing: 'border-box',
+        }}
+      >
+        {imageIndices.map((imageIndex) => {
+          const image = images[imageIndex];
+          if (!image) return null;
+          const count = imageIndices.length;
+          const width = count === 2
+            ? '49%'
+            : (imageIndex % 2 === 0 ? '100%' : '66%');
+          return (
+            <figure
+              key={image.key}
+              style={{
+                width,
+                maxWidth: '100%',
+                margin: 0,
+                flexShrink: 0,
+                breakInside: 'avoid',
+              }}
+            >
+              <img
+                src={image.url}
+                alt={image.izoh || ''}
+                style={{
+                  width: '100%',
+                  height: `${imageHeight}px`,
+                  objectFit: 'cover',
+                  borderRadius: 12,
+                  display: 'block',
+                }}
+              />
+              {image.izoh && (
+                <div
+                  style={{
+                    height: lineHeightPx,
+                    lineHeight: `${lineHeightPx}px`,
+                    fontSize: 12,
+                    color: theme.text,
+                    opacity: 0.65,
+                    textAlign: 'center',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {image.izoh}
+                </div>
+              )}
+            </figure>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const currentReadingPage = readingPages[columnPageIndex] || null;
+  const currentZoneCount = currentReadingPage
+    ? (currentReadingPage.top?.length ? 1 : 0) + (currentReadingPage.bottom?.length ? 1 : 0)
+    : 0;
+  const currentViewportLines = Math.floor(columnContentHeight / lineHeightPx);
+  const currentZoneLines = currentReadingPage?.K || 6;
+  const currentTextLines = currentZoneCount > 0
+    ? Math.max(1, currentViewportLines - (currentZoneCount * currentZoneLines))
+    : currentViewportLines;
 
   return createPortal((
     <div
@@ -1950,13 +1864,16 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
       style={{
         position: 'fixed',
         top: 0,
-        bottom: 0,
         left: '50%',
         transform: 'translateX(-50%)',
         zIndex: 999999,
         width: 'min(100vw, 430px)',
         height: '100dvh',
         boxSizing: 'border-box',
+        paddingTop: 'env(safe-area-inset-top, 0px)',
+        paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+        display: 'flex',
+        flexDirection: 'column',
         overflow: 'hidden',
         background: theme.bg,
         color: theme.text,
@@ -1964,116 +1881,6 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
         WebkitUserSelect: 'text',
       }}
     >
-      {/* Sahifa maydoni */}
-      <div
-        ref={areaRef}
-        onMouseUp={handleSelectionChange}
-        onPointerUp={handleSelectionChange}
-        style={{
-          position: 'absolute',
-          inset: 0,
-          overflow: 'hidden',
-        }}
-      >
-        {/* Yashirin o'lchov elementi */}
-        <div
-          ref={measureRef}
-          lang={language}
-          aria-hidden="true"
-          style={{
-            ...textStyle,
-            position: 'absolute',
-            left: PAD_X,
-            top: 0,
-            visibility: 'hidden',
-            pointerEvents: 'none',
-            boxSizing: 'content-box',
-          }}
-        />
-
-        {currentScreen?.type === 'cover' && (
-          <LessonCover
-            lesson={lessonsData[currentScreen.lessonIndex]?.lesson}
-            theme={theme}
-          />
-        )}
-
-        {currentScreen?.type === 'text' && currentScreen.page && (
-          <div
-            style={{
-              width: '100%',
-              height: '100%',
-              boxSizing: 'border-box',
-              padding: `${PAD_TOP}px ${PAD_X}px ${PAD_BOTTOM}px`,
-              overflow: 'hidden',
-              maxWidth: '100%',
-              position: 'relative',
-            }}
-          >
-            {renderPageElements(currentScreen.page.elements, currentScreen.lessonIndex)}
-            <SaveButton
-              position={saveBtn}
-              color={highlightColor}
-              onColorChange={setHighlightColor}
-              onSave={handleSaveSelection}
-              onClose={() => setSaveBtn(null)}
-            />
-            {highlightMenu && (
-              <div
-                style={{
-                  position: 'fixed',
-                  left: '50%',
-                  transform: 'translateX(-50%)',
-                  top: highlightMenu.y > 90 ? highlightMenu.y - 52 : highlightMenu.y + 12,
-                  zIndex: 1000002,
-                  width: 220,
-                  borderRadius: 12,
-                  border: '1px solid rgba(15,23,42,0.10)',
-                  background: '#FFFFFF',
-                  boxShadow: '0 12px 32px rgba(15,23,42,0.22)',
-                  padding: 7,
-                  display: 'flex',
-                  gap: 6,
-                  alignItems: 'center',
-                  fontFamily: SANS,
-                }}
-              >
-                {Object.entries(HIGHLIGHT_COLORS).map(([key, option]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => {
-                      void updateHighlightColor(highlightMenu.id, key)
-                        .then(() => {
-                          setHighlightMenu(null);
-                          setSavedTrigger((value) => value + 1);
-                        })
-                        .catch((error) => window.alert(error.message));
-                    }}
-                    aria-label={option.label}
-                    style={{ width: 30, height: 30, borderRadius: 9, border: '1px solid rgba(15,23,42,0.10)', background: option.background, cursor: 'pointer' }}
-                  />
-                ))}
-                <button
-                  type="button"
-                  onClick={() => {
-                    void removeHighlight(highlightMenu.id)
-                      .then(() => {
-                        setHighlightMenu(null);
-                        setSavedTrigger((value) => value + 1);
-                      })
-                      .catch((error) => window.alert(error.message));
-                  }}
-                  style={{ height: 30, flex: 1, border: 'none', borderRadius: 8, background: '#FEE2E2', color: '#DC2626', fontSize: 11, fontWeight: 800, cursor: 'pointer' }}
-                >
-                  {t("O'chirish")}
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
       {/* Yorug'lik qoplamasi */}
       {settings.brightness < 1 && (
         <div
@@ -2094,6 +1901,9 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
           0% { opacity: 0; transform: translateY(-8px) scale(0.96); }
           100% { opacity: 1; transform: translateY(0) scale(1); }
         }
+        @media (prefers-reduced-motion: reduce) {
+          [data-reader-columns] { transition: none !important; }
+        }
       `}</style>
 
       {/* ═══ TEPADAGI BAR (Orqaga, Sozlamalar, Saqlanganlar) ═══ */}
@@ -2103,21 +1913,20 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
         onTouchStart={(e) => e.stopPropagation()}
         onTouchEnd={(e) => e.stopPropagation()}
         style={{
-          position: 'fixed',
-          left: '50%',
-          top: 0,
+          position: 'relative',
           width: '100%',
           maxWidth: 430,
+          flex: '0 0 auto',
           zIndex: 1000000,
           background: `${theme.bg}F5`,
           backdropFilter: 'blur(16px)',
           WebkitBackdropFilter: 'blur(16px)',
           borderBottom: `1px solid ${theme.text}14`,
-          padding: `calc(env(safe-area-inset-top, 8px) + 6px) 14px 8px`,
+          padding: '6px 14px 8px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          transform: panelVisible ? 'translate(-50%, 0)' : 'translate(-50%, -100%)',
+          transform: panelVisible ? 'translateY(0)' : 'translateY(-100%)',
           opacity: panelVisible ? 1 : 0,
           pointerEvents: panelVisible ? 'auto' : 'none',
           transition: 'transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease',
@@ -2213,6 +2022,176 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
         </div>
       </div>
 
+      {/* Sahifa maydoni */}
+      <div
+        ref={areaRef}
+        onMouseUp={handleSelectionChange}
+        onPointerUp={handleSelectionChange}
+        style={{
+          position: 'relative',
+          flex: '1 1 auto',
+          minHeight: 0,
+          width: '100%',
+          overflow: 'hidden',
+        }}
+      >
+        {currentScreen?.type === 'cover' && (
+          <LessonCover
+            lesson={lessonsData[currentScreen.lessonIndex]?.lesson}
+            theme={theme}
+          />
+        )}
+
+        <div
+          ref={columnViewportRef}
+          data-reader-viewport
+          style={{
+            position: 'absolute',
+            top: 0,
+            right: PAD_X,
+            bottom: 0,
+            left: PAD_X,
+            overflow: 'hidden',
+            display: currentScreen?.type === 'text' ? 'block' : 'none',
+          }}
+        >
+          {currentScreen?.type === 'text' && currentScreen.page && (
+            <>
+            <div
+              lang="uz"
+              data-reader-columns
+              style={{
+                ...textStyle,
+                '--lh': `${lineHeightPx}px`,
+                position: 'absolute',
+                top: `${columnVerticalInset}px`,
+                left: 0,
+                width: columnFrame.width ? `${columnFrame.width}px` : '100%',
+                height: `${columnContentHeight}px`,
+                boxSizing: 'border-box',
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                ref={columnContentRef}
+                aria-hidden="true"
+                style={{
+                  ...textStyle,
+                  position: 'absolute',
+                  left: 0,
+                  top: 0,
+                  width: '100%',
+                  visibility: 'hidden',
+                  pointerEvents: 'none',
+                }}
+              >
+                {renderPageElements(
+                  currentScreen.page.elements,
+                  currentScreen.lessonIndex,
+                )}
+              </div>
+              {currentReadingPage && (
+                <div
+                  style={{
+                    height: '100%',
+                    width: '100%',
+                    boxSizing: 'border-box',
+                  }}
+                >
+                  {renderImageZone(currentReadingPage.top, 'top')}
+                  <div
+                    data-text-window
+                    style={{
+                      position: 'relative',
+                      height: `${currentTextLines * lineHeightPx}px`,
+                      overflow: 'hidden',
+                      boxSizing: 'border-box',
+                    }}
+                  >
+                    <div
+                      style={{
+                        ...textStyle,
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        width: '100%',
+                        transform: `translateY(-${currentReadingPage.a * lineHeightPx}px)`,
+                      }}
+                    >
+                      {renderPageElements(
+                        currentScreen.page.elements.filter((element) => element.type === 'paragraph'),
+                        currentScreen.lessonIndex,
+                      )}
+                    </div>
+                  </div>
+                  {renderImageZone(currentReadingPage.bottom, 'bottom')}
+                </div>
+              )}
+            </div>
+            <SaveButton
+              position={saveBtn}
+              color={highlightColor}
+              onColorChange={setHighlightColor}
+              onSave={handleSaveSelection}
+              onClose={() => setSaveBtn(null)}
+            />
+            {highlightMenu && (
+              <div
+                style={{
+                  position: 'fixed',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  top: highlightMenu.y > 90 ? highlightMenu.y - 52 : highlightMenu.y + 12,
+                  zIndex: 1000002,
+                  width: 220,
+                  borderRadius: 12,
+                  border: '1px solid rgba(15,23,42,0.10)',
+                  background: '#FFFFFF',
+                  boxShadow: '0 12px 32px rgba(15,23,42,0.22)',
+                  padding: 7,
+                  display: 'flex',
+                  gap: 6,
+                  alignItems: 'center',
+                  fontFamily: SANS,
+                }}
+              >
+                {Object.entries(HIGHLIGHT_COLORS).map(([key, option]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      void updateHighlightColor(highlightMenu.id, key)
+                        .then(() => {
+                          setHighlightMenu(null);
+                          setSavedTrigger((value) => value + 1);
+                        })
+                        .catch((error) => window.alert(error.message));
+                    }}
+                    aria-label={option.label}
+                    style={{ width: 30, height: 30, borderRadius: 9, border: '1px solid rgba(15,23,42,0.10)', background: option.background, cursor: 'pointer' }}
+                  />
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void removeHighlight(highlightMenu.id)
+                      .then(() => {
+                        setHighlightMenu(null);
+                        setSavedTrigger((value) => value + 1);
+                      })
+                      .catch((error) => window.alert(error.message));
+                  }}
+                  style={{ height: 30, flex: 1, border: 'none', borderRadius: 8, background: '#FEE2E2', color: '#DC2626', fontSize: 11, fontWeight: 800, cursor: 'pointer' }}
+                >
+                  {t("O'chirish")}
+                </button>
+              </div>
+            )}
+            </>
+          )}
+        </div>
+      </div>
+
       {/* ═══ PASTKI BAR (Sahifa almashish tugmalari) ═══ */}
       <div
         data-panel-bottom
@@ -2220,10 +2199,11 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
         onTouchStart={(e) => e.stopPropagation()}
         onTouchEnd={(e) => e.stopPropagation()}
         style={{
-          position: 'fixed',
-          bottom: 12,
-          left: '50%',
-          transform: panelVisible ? 'translate(-50%, 0)' : 'translate(-50%, calc(100% + 16px))',
+          position: 'relative',
+          alignSelf: 'center',
+          flex: '0 0 auto',
+          margin: '8px auto 10px',
+          transform: panelVisible ? 'translateY(0)' : 'translateY(100%)',
           width: 'calc(100% - 20px)',
           maxWidth: 390,
           zIndex: 1000000,
@@ -2247,15 +2227,15 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); goPrev(); }}
-          disabled={screenIndex <= 0}
+          disabled={screenIndex <= 0 && columnPageIndex <= 0}
           aria-label={t('Oldingi sahifa')}
           style={{
-            flex: 1,
+            flex: '0 0 56px',
             background: 'none',
             border: 'none',
-            cursor: screenIndex <= 0 ? 'default' : 'pointer',
+            cursor: screenIndex <= 0 && columnPageIndex <= 0 ? 'default' : 'pointer',
             color: theme.text,
-            opacity: screenIndex <= 0 ? 0.25 : 0.9,
+            opacity: screenIndex <= 0 && columnPageIndex <= 0 ? 0.25 : 0.9,
             padding: '12px 8px',
             display: 'flex',
             alignItems: 'center',
@@ -2268,18 +2248,38 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
           <ChevronLeft size={24} strokeWidth={2.2} />
         </button>
 
+        <span
+          aria-live="polite"
+          style={{
+            flex: 1,
+            color: theme.text,
+            opacity: 0.55,
+            fontFamily: SANS,
+            fontSize: 12,
+            fontVariantNumeric: 'tabular-nums',
+            textAlign: 'center',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {currentScreen?.type === 'text' ? `${columnPageIndex + 1} / ${columnLayout.pageCount}` : ''}
+        </span>
+
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); goNext(); }}
-          disabled={screenIndex >= totalScreens - 1}
+          disabled={screenIndex >= totalScreens - 1 && columnPageIndex >= columnLayout.pageCount - 1}
           aria-label={t('Keyingi sahifa')}
           style={{
-            flex: 1,
+            flex: '0 0 56px',
             background: 'none',
             border: 'none',
-            cursor: screenIndex >= totalScreens - 1 ? 'default' : 'pointer',
+            cursor: screenIndex >= totalScreens - 1 && columnPageIndex >= columnLayout.pageCount - 1
+              ? 'default'
+              : 'pointer',
             color: theme.text,
-            opacity: screenIndex >= totalScreens - 1 ? 0.25 : 0.9,
+            opacity: screenIndex >= totalScreens - 1 && columnPageIndex >= columnLayout.pageCount - 1
+              ? 0.25
+              : 0.9,
             padding: '12px 8px',
             display: 'flex',
             alignItems: 'center',
