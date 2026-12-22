@@ -261,7 +261,6 @@ export default function RoadmapPage({ onNavigate, onLevelOpenChange, resumeActio
     if (!target?.levelId) return;
     const level = roadmapLevels.find((item) => String(item.id) === String(target.levelId));
     if (!level) return;
-    window.sessionStorage.removeItem('tarixiy-open-highlight');
     setSelectedLevel(level);
     setReaderLevel(getCachedLevel(level.id));
     setReaderError('');

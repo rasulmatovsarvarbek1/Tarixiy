@@ -863,6 +863,7 @@ export default function HomePage({
                         lessonIndex: target.lessonIndex,
                         wordIndex: item.startWord,
                         highlightId: item.id,
+                        text: item.text || item.matn || '',
                       }));
                     }}
                     className="h-9 px-3 rounded-xl bg-[#0F172A] text-white text-[11px] font-bold active:scale-[0.98]"

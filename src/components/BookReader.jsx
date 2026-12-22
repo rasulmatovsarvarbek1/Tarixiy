@@ -16,8 +16,8 @@ import {
   ChevronRight,
   ChevronDown,
   Sun,
-  Trash2,
   X,
+  CircleHelp,
 } from 'lucide-react';
 import {
   getProgress,
@@ -441,100 +441,6 @@ function SettingsPopover({ settings, onChange, theme, onClose }) {
   );
 }
 
-/* ═══════════════════════════════════════ SAVED SHEET ═══════════════════════════════════════ */
-
-function SavedSheet({ levelId, lessonIndex, lessons, theme, onClose, onNavigate, onChange }) {
-  const { language, t } = useLanguage();
-  const highlightSnapshot = useSyncExternalStore(
-    subscribeToHighlights,
-    getHighlightsSnapshot,
-    getHighlightsSnapshot,
-  );
-  const items = highlightSnapshot.all.filter((item) => {
-    const lesson = lessons[lessonIndex];
-    if (item.dars_id && lesson?.id) return String(item.dars_id) === String(lesson.id);
-    return item.levelId === levelId || item.lessonIndex === lessonIndex;
-  });
-
-  const handleDelete = (id) => {
-    void removeHighlight(id)
-      .then(() => onChange?.())
-      .catch((error) => window.alert(error.message));
-  };
-
-  return (
-    <div
-      onClick={onClose}
-      style={{
-        position: 'fixed', inset: 0, zIndex: 200,
-        background: 'rgba(0,0,0,0.4)',
-        display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
-      }}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: '100%', maxWidth: 430, maxHeight: '65vh',
-          background: theme.bg, color: theme.text,
-          borderRadius: '20px 20px 0 0',
-          padding: '16px 16px 24px', overflowY: 'auto',
-          fontFamily: SANS,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-          <span style={{ fontWeight: 700, fontSize: 17 }}>{t('Saqlanganlar')}</span>
-          <button type="button" onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: theme.text }}>
-            <X size={20} />
-          </button>
-        </div>
-
-        {items.length === 0 ? (
-          <p style={{ fontSize: 14, opacity: 0.6, textAlign: 'center', lineHeight: 1.6, padding: '20px 0' }}>
-            {t('Hali hech narsa saqlanmagan. Matnni uzoq bosib tanlang va «Saqlash» ni bosing.')}
-          </p>
-        ) : (
-          items.map((item) => {
-            const lessonTitle = lessons[item.lessonIndex]?.sarlavha || lessons[item.lessonIndex]?.title || '';
-            return (
-              <div
-                key={item.id}
-                style={{
-                  padding: '10px 0', borderBottom: `1px solid ${theme.text}15`,
-                  display: 'flex', alignItems: 'flex-start', gap: 10,
-                }}
-              >
-                <div
-                  style={{ flex: 1, cursor: 'pointer' }}
-                  onClick={() => { onNavigate(item.lessonIndex, item.startWord); onClose(); }}
-                >
-                  <div style={{
-                    fontSize: 14, lineHeight: 1.5,
-                    background: getHighlightBackground(item.color),
-                    borderRadius: 4, padding: '2px 4px',
-                    display: 'inline',
-                  }}>
-                    {item.text.length > 80 ? item.text.slice(0, 80) + '…' : item.text}
-                  </div>
-                  <div style={{ fontSize: 12, opacity: 0.5, marginTop: 4 }}>
-                    {lessonTitle} · {new Date(item.createdAt).toLocaleDateString(language === 'uz' ? 'uz-UZ' : language === 'ru' ? 'ru-RU' : 'en-US')}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={(e) => { e.stopPropagation(); handleDelete(item.id); }}
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: theme.text, opacity: 0.4, padding: 4 }}
-                >
-                  <Trash2 size={16} />
-                </button>
-              </div>
-            );
-          })
-        )}
-      </div>
-    </div>
-  );
-}
-
 /* ═══════════════════════════════════════ PROGRESS SLIDER ═══════════════════════════════════════ */
 
 function ProgressSlider({ screenIndex, totalScreens, lessonCoverIndices = [], theme, onSeek }) {
@@ -923,7 +829,7 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
   // Panel ko'rinishi
   const [panelVisible, setPanelVisible] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [savedOpen, setSavedOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [saveBtn, setSaveBtn] = useState(null); // { x, y } or null
   const [highlightColor, setHighlightColor] = useState('yellow');
   const [highlightMenu, setHighlightMenu] = useState(null);
@@ -1087,7 +993,12 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
         window.sessionStorage.removeItem('tarixiy-open-highlight');
         const lessonIndex = Number(target.lessonIndex || 0);
         const wordIndex = Number(target.wordIndex || 0);
-        pendingWordRef.current = { lessonIndex, wordIndex };
+        pendingWordRef.current = {
+          lessonIndex,
+          wordIndex,
+          highlightId: target.highlightId || null,
+          highlightText: target.text || null,
+        };
         const idx = findScreenByLessonAndWord(newScreens, lessonIndex, wordIndex);
         columnPageRef.current = 0;
         setColumnPageIndex(0);
@@ -1209,10 +1120,48 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
     let nextPageIndex = pages.length ? Math.round(progressRatio * (pages.length - 1)) : 0;
     const pendingWord = pendingWordRef.current;
     if (pendingWord && pendingWord.lessonIndex === currentScreen.lessonIndex) {
-      nextPageIndex = 0;
-      pageStarts.forEach((start, index) => {
-        if (start <= pendingWord.wordIndex) nextPageIndex = index;
-      });
+      let wordElement = content.querySelector(`[data-w="${pendingWord.wordIndex}"]`);
+      if (!wordElement && (pendingWord.highlightId || pendingWord.highlightText)) {
+        const highlight = allSaved.find((item) => (
+          pendingWord.highlightId
+            ? item.id === pendingWord.highlightId
+            : item.text === pendingWord.highlightText
+              || item.matn === pendingWord.highlightText
+        ));
+        const targetText = String(
+          highlight?.text
+          || highlight?.matn
+          || pendingWord.highlightText
+          || '',
+        ).replace(/\u00AD/g, '').trim();
+        if (targetText) {
+          const firstWord = targetText.split(/\s+/).find(Boolean)?.replace(/[.,!?;:()[\]{}"'«»]/g, '');
+          if (firstWord) {
+            wordElement = Array.from(content.querySelectorAll('[data-w]')).find((element) => (
+              element.textContent
+                .replace(/\u00AD/g, '')
+                .replace(/[.,!?;:()[\]{}"'«»]/g, '')
+                .toLocaleLowerCase() === firstWord.toLocaleLowerCase()
+            )) || null;
+          }
+        }
+      }
+      if (wordElement) {
+        const contentTop = content.getBoundingClientRect().top;
+        const wordTop = wordElement.getBoundingClientRect().top;
+        const targetLine = Math.max(0, Math.floor((wordTop - contentTop) / lineHeightPx));
+        nextPageIndex = pages.findIndex((page) => targetLine >= page.a && targetLine < page.end);
+        if (nextPageIndex < 0) {
+          nextPageIndex = pages.reduce((closest, page, index) => (
+            Math.abs(page.a - targetLine) < Math.abs(pages[closest].a - targetLine) ? index : closest
+          ), 0);
+        }
+      } else {
+        nextPageIndex = 0;
+        pageStarts.forEach((start, index) => {
+          if (start <= pendingWord.wordIndex) nextPageIndex = index;
+        });
+      }
       pendingWordRef.current = null;
     }
 
@@ -1234,6 +1183,7 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
     currentScreen?.type,
     lessonsData,
     imagesStatus,
+    allSaved,
     settings.fontFamily,
     settings.fontSize,
   ]);
@@ -1530,6 +1480,7 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
     if (panelVisible) {
       setPanelVisible(false);
       setSettingsOpen(false);
+      setHelpOpen(false);
       return;
     }
 
@@ -1571,23 +1522,6 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
     if (Date.now() - lastTouchTimeRef.current < 450) return;
     handleTap();
   };
-
-  // ─── Saved sheet dan navigatsiya ───
-  const handleSavedNavigate = useCallback((lessonIdx, wordIdx) => {
-    const idx = findScreenByLessonAndWord(screens, lessonIdx, wordIdx);
-    const currentLessonIndex = screens[screenIndex]?.lessonIndex;
-    if (currentLessonIndex === lessonIdx && screens[screenIndex]?.type === 'text') {
-      let nextPage = 0;
-      columnLayout.pageStarts.forEach((start, pageIndex) => {
-        if (start <= wordIdx) nextPage = pageIndex;
-      });
-      setColumnPage(nextPage);
-    } else {
-      pendingWordRef.current = { lessonIndex: lessonIdx, wordIndex };
-      setColumnPage(0);
-    }
-    setScreenIndex(Math.max(0, idx));
-  }, [screens, screenIndex, columnLayout.pageStarts, findScreenByLessonAndWord, setColumnPage]);
 
   // ─── Sahifa elementlarini (matn va rasm) render qilish ───
   const renderPageElements = (elements, lessonIndex) => {
@@ -1954,6 +1888,7 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
             onClick={(e) => {
               e.stopPropagation();
               setSettingsOpen((v) => !v);
+              setHelpOpen(false);
             }}
             aria-label={t('Sozlamalar')}
             style={{
@@ -1975,39 +1910,21 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
             onClick={(e) => {
               e.stopPropagation();
               setSettingsOpen(false);
-              setSavedOpen(true);
+              setHelpOpen((value) => !value);
             }}
-            aria-label={t('Saqlanganlar')}
+            aria-label={t('Darslikni tushuntirish')}
             style={{
-              background: 'none', border: 'none', cursor: 'pointer',
-              color: theme.text, padding: 8,
+              background: helpOpen ? `${SLIDER_ORANGE}22` : 'none',
+              border: 'none',
+              borderRadius: 8,
+              cursor: 'pointer',
+              color: helpOpen ? SLIDER_ORANGE : theme.text,
+              padding: 8,
               WebkitTapHighlightColor: 'transparent',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
             }}
           >
-            <Bookmark size={22} strokeWidth={1.8} />
-            {allSaved.filter((item) => item.lessonIndex === (currentScreen?.lessonIndex ?? 0)).length > 0 && (
-              <span
-                style={{
-                  position: 'absolute',
-                  right: 2,
-                  top: 1,
-                  minWidth: 16,
-                  height: 16,
-                  borderRadius: 8,
-                  background: SLIDER_ORANGE,
-                  color: '#FFFFFF',
-                  border: `2px solid ${theme.bg}`,
-                  fontSize: 9,
-                  lineHeight: '12px',
-                  fontWeight: 900,
-                  textAlign: 'center',
-                  boxSizing: 'border-box',
-                }}
-              >
-                {allSaved.filter((item) => item.lessonIndex === (currentScreen?.lessonIndex ?? 0)).length}
-              </span>
-            )}
+            <CircleHelp size={22} strokeWidth={1.8} />
           </button>
 
           {/* Settings popover */}
@@ -2018,6 +1935,52 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
               theme={theme}
               onClose={() => setSettingsOpen(false)}
             />
+          )}
+          {helpOpen && (
+            <div
+              onClick={(event) => event.stopPropagation()}
+              onTouchStart={(event) => event.stopPropagation()}
+              onTouchEnd={(event) => event.stopPropagation()}
+              style={{
+                position: 'absolute',
+                top: 'calc(100% + 8px)',
+                right: 8,
+                width: 285,
+                maxWidth: 'calc(100vw - 32px)',
+                background: theme.bg,
+                color: theme.text,
+                border: `1px solid ${theme.text}22`,
+                boxShadow: '0 12px 36px rgba(0,0,0,0.22)',
+                borderRadius: 18,
+                padding: 16,
+                zIndex: 1000002,
+                fontFamily: SANS,
+                animation: 'readerPopIn 0.22s cubic-bezier(0.16, 1, 0.3, 1)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                <strong style={{ fontSize: 15 }}>{t('Muhim matnni saqlash')}</strong>
+                <button
+                  type="button"
+                  onClick={() => setHelpOpen(false)}
+                  aria-label={t('Yopish')}
+                  style={{ width: 30, height: 30, border: 'none', background: 'transparent', color: theme.text, cursor: 'pointer', padding: 5 }}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <ol style={{ margin: 0, paddingLeft: 18, fontSize: 13, lineHeight: 1.55, opacity: 0.78 }}>
+                <li>Kerakli so‘z yoki matnni bosib turing.</li>
+                <li>Matn belgilanganidan so‘ng «Saqlash» tugmasini bosing.</li>
+                <li>Belgilagan matn rangini «Sariq», «Yashil» yoki «Ko‘k» sifatida tanlang.</li>
+                <li>Saqlangan matnni bosh sahifadagi «Saqlangan» bo‘limidan oching — aynan o‘sha matn va sahifa ochiladi.</li>
+              </ol>
+              <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+                <span style={{ width: 34, height: 8, borderRadius: 999, background: '#FDE68A' }} />
+                <span style={{ width: 34, height: 8, borderRadius: 999, background: '#86EFAC' }} />
+                <span style={{ width: 34, height: 8, borderRadius: 999, background: '#93C5FD' }} />
+              </div>
+            </div>
           )}
         </div>
       </div>
@@ -2293,18 +2256,6 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
         </button>
       </div>
 
-      {/* Saved bottom sheet */}
-      {savedOpen && (
-        <SavedSheet
-          levelId={levelId}
-          lessonIndex={currentScreen?.lessonIndex ?? 0}
-          lessons={darslar}
-          theme={theme}
-          onClose={() => { setSavedOpen(false); setSavedTrigger((t) => t + 1); }}
-          onNavigate={handleSavedNavigate}
-          onChange={() => setSavedTrigger((value) => value + 1)}
-        />
-      )}
       {highlightToast && (
         <div
           role="status"
