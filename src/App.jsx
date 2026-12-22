@@ -24,6 +24,8 @@ import {
 
 const PENDING_SELECTION_KEY = 'tarixiy:pending-selection';
 const ONBOARDING_SEEN_KEY = 'onboarding_seen';
+const LOGIN_TOKEN_KEY = 'tarixiy:telegram-login-token';
+const LOGIN_TOKEN_STARTED_KEY = 'tarixiy:telegram-login-token-started';
 
 function clearStudentCaches() {
   const keys = [
@@ -34,6 +36,8 @@ function clearStudentCaches() {
     'roadmap:last-read-level',
     'tarixiy:quiz-session',
     'tarixiy_current_user',
+    LOGIN_TOKEN_KEY,
+    LOGIN_TOKEN_STARTED_KEY,
   ];
   keys.forEach((key) => window.localStorage.removeItem(key));
   clearHighlightsCache();
@@ -138,6 +142,12 @@ function AppEntry({ onReady }) {
   const [selectionUserId, setSelectionUserId] = useState(null);
   const [userData, setUserData] = useState(null);
   const loggingOutRef = useRef(false);
+  const pollActiveRef = useRef(false);
+  const pollTimeoutRef = useRef(null);
+  const pollInFlightRef = useRef(false);
+  const pollTokenRef = useRef('');
+  const pollDeadlineRef = useRef(0);
+  const verifiedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -162,6 +172,20 @@ function AppEntry({ onReady }) {
         }
 
         const onboardingSeen = window.localStorage.getItem(ONBOARDING_SEEN_KEY) === '1';
+        const savedLoginToken = window.localStorage.getItem(LOGIN_TOKEN_KEY);
+        if (savedLoginToken) {
+          const savedStarted = Number(window.localStorage.getItem(LOGIN_TOKEN_STARTED_KEY));
+          pollTokenRef.current = savedLoginToken;
+          pollDeadlineRef.current = Number.isFinite(savedStarted) && savedStarted > 0
+            ? savedStarted + (5 * 60 * 1000)
+            : Date.now() + (5 * 60 * 1000);
+          verifiedRef.current = false;
+          if (active) {
+            setEntryState('waiting');
+            onReady();
+          }
+          return;
+        }
         if (active) {
           setEntryState(onboardingSeen ? 'register' : 'onboarding');
           onReady();
@@ -189,7 +213,7 @@ function AppEntry({ onReady }) {
         clearStudentCaches();
         setUserData(null);
         setSelectionUserId(null);
-        setEntryMessage(loggingOutRef.current ? '' : 'Sessiya tugadi. Davom etish uchun yangi kod kiriting.');
+        setEntryMessage(loggingOutRef.current ? '' : 'Sessiya tugadi. Telegram orqali qayta kiring.');
         navigateToEntry();
         setEntryState('register');
       }
@@ -259,7 +283,162 @@ function AppEntry({ onReady }) {
     }
   };
 
-  const handleCodeSubmit = async (code) => {
+  const stopPolling = useCallback((clearToken = true) => {
+    pollActiveRef.current = false;
+    if (pollTimeoutRef.current) {
+      window.clearTimeout(pollTimeoutRef.current);
+      pollTimeoutRef.current = null;
+    }
+    if (clearToken) {
+      pollTokenRef.current = '';
+      pollDeadlineRef.current = 0;
+      window.localStorage.removeItem(LOGIN_TOKEN_KEY);
+      window.localStorage.removeItem(LOGIN_TOKEN_STARTED_KEY);
+    }
+  }, []);
+
+  const pollLoginStatus = useCallback(async (tokenOverride = '') => {
+    const token = tokenOverride || pollTokenRef.current;
+    if (!token || pollInFlightRef.current || verifiedRef.current) return;
+    if (Date.now() >= pollDeadlineRef.current) {
+      stopPolling(true);
+      setEntryMessage('Vaqt tugadi, qaytadan urinib ko‘ring');
+      setEntryState('register');
+      return;
+    }
+
+    pollInFlightRef.current = true;
+    setEntryMessage('');
+    try {
+      const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+      const anonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+      if (!supabaseUrl) throw new Error('Supabase ulanishi sozlanmagan.');
+
+      const response = await fetch(`${supabaseUrl}/functions/v1/kirish`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(anonKey ? { apikey: anonKey } : {}),
+        },
+        body: JSON.stringify({ amal: 'holat', token }),
+      });
+      let payload = {};
+      try {
+        payload = await response.json();
+      } catch {
+        payload = {};
+      }
+
+      if (!response.ok) {
+        if (response.status === 400) {
+          throw new Error(payload?.xato || 'Kirish so‘rovini tekshirib bo‘lmadi.');
+        }
+        if (response.status === 429) {
+          throw new Error('Juda ko‘p urinish. Birozdan so‘ng qayta urinib ko‘ring.');
+        }
+        throw new Error(payload?.xato || 'Kirish holatini tekshirib bo‘lmadi.');
+      }
+
+      if (payload?.holat === 'eskirgan') {
+        stopPolling(true);
+        setEntryMessage('Vaqt tugadi, qaytadan urinib ko‘ring');
+        setEntryState('register');
+        return;
+      }
+
+      if (payload?.holat === 'kutilmoqda' || payload?.holat === 'kontakt_kutilmoqda') {
+        return;
+      }
+
+      if (payload?.holat === 'tasdiqlangan') {
+        if (!payload?.token_hash || payload?.type !== 'magiclink') {
+          throw new Error(payload?.xato || 'Kirish tasdig‘ini ololmadi. Qayta urinib ko‘ring.');
+        }
+
+        verifiedRef.current = true;
+        stopPolling(false);
+        const { data: authData, error: verifyError } = await supabase.auth.verifyOtp({
+          token_hash: payload.token_hash,
+          type: 'magiclink',
+        });
+        if (verifyError) throw verifyError;
+
+        const currentUser = authData.session?.user || authData.user;
+        const currentUserId = authData.session?.user?.id || authData.user?.id;
+        if (!currentUserId) throw new Error('Kirish sessiyasi yaratilmadi. Qayta urinib ko‘ring.');
+
+        const profile = await loadUserProfile(currentUser);
+        window.localStorage.removeItem(LOGIN_TOKEN_KEY);
+        window.localStorage.removeItem(LOGIN_TOKEN_STARTED_KEY);
+        verifiedRef.current = false;
+
+        setUserData(userDataFromProfile(profile, currentUser));
+        if (profile?.yonalish) {
+          removePendingSelection();
+          navigateToHome();
+          setEntryMessage('');
+          setEntryState('app');
+          return;
+        }
+
+        setSelectionUserId(currentUserId);
+        setEntryMessage('');
+        setEntryState('selection');
+      }
+    } catch (error) {
+      verifiedRef.current = false;
+      const message = error instanceof TypeError
+        ? 'Internetga ulanib qayta urinib ko‘ring'
+        : error?.message || 'Kirish amalga oshmadi. Qayta urinib ko‘ring.';
+      setEntryMessage(message);
+    } finally {
+      pollInFlightRef.current = false;
+    }
+  }, [stopPolling]);
+
+  useEffect(() => {
+    if (entryState !== 'waiting') return undefined;
+
+    const token = pollTokenRef.current;
+    if (!token) {
+      setEntryState('register');
+      return undefined;
+    }
+
+    pollActiveRef.current = true;
+    let disposed = false;
+
+    const scheduleNext = () => {
+      if (disposed || !pollActiveRef.current) return;
+      pollTimeoutRef.current = window.setTimeout(() => {
+        pollTimeoutRef.current = null;
+        void pollLoginStatus(token).finally(scheduleNext);
+      }, 2000);
+    };
+
+    scheduleNext();
+
+    const handleVisibleChange = () => {
+      if (document.visibilityState === 'visible') void pollLoginStatus(token);
+    };
+    const handleFocus = () => void pollLoginStatus(token);
+
+    document.addEventListener('visibilitychange', handleVisibleChange);
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      disposed = true;
+      pollActiveRef.current = false;
+      if (pollTimeoutRef.current) {
+        window.clearTimeout(pollTimeoutRef.current);
+        pollTimeoutRef.current = null;
+      }
+      document.removeEventListener('visibilitychange', handleVisibleChange);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [entryState, pollLoginStatus]);
+
+  const handleBeginLogin = async (selection = null) => {
     if (!supabase) {
       setEntryMessage('Supabase ulanishi sozlanmagan.');
       return;
@@ -280,7 +459,13 @@ function AppEntry({ onReady }) {
           'Content-Type': 'application/json',
           ...(anonKey ? { apikey: anonKey } : {}),
         },
-        body: JSON.stringify({ kod: code }),
+        body: JSON.stringify(
+          selection?.yonalish === 'maktab'
+            ? { amal: 'boshlash', yonalish: 'maktab', sinf: selection.sinf }
+            : selection?.yonalish === 'dtm'
+              ? { amal: 'boshlash', yonalish: 'dtm' }
+              : { amal: 'boshlash' }
+        ),
       });
       let payload;
       try {
@@ -290,62 +475,27 @@ function AppEntry({ onReady }) {
       }
       if (!response.ok) {
         if (response.status === 400) {
-          throw new Error('Kod noto‘g‘ri yoki eskirgan. Botdan yangi kod oling');
+          throw new Error(payload?.xato || 'Kirishni boshlab bo‘lmadi.');
         }
         if (response.status === 429) {
           throw new Error('Juda ko‘p urinish. Birozdan so‘ng qayta urinib ko‘ring.');
         }
-        throw new Error(payload?.xato || 'Kodni tekshirib bo‘lmadi. Qayta urinib ko‘ring.');
+        throw new Error(payload?.xato || 'Kirishni boshlab bo‘lmadi. Qayta urinib ko‘ring.');
       }
-      if (!payload?.token_hash || !payload?.type) {
-        throw new Error(payload?.xato || 'Kodni tekshirib bo‘lmadi. Yangi kod oling.');
-      }
-
-      let { data: authData, error: verifyError } = await supabase.auth.verifyOtp({
-        token_hash: payload.token_hash,
-        type: payload.type,
-      });
-      if (verifyError && payload.type !== 'email') {
-        const retry = await supabase.auth.verifyOtp({
-          token_hash: payload.token_hash,
-          type: 'email',
-        });
-        authData = retry.data;
-        verifyError = retry.error;
-      }
-      if (verifyError) throw verifyError;
-      const currentUserId = authData.session?.user?.id || authData.user?.id;
-      if (!currentUserId) throw new Error('Kirish sessiyasi yaratilmadi. Yangi kod olib qayta urinib ko‘ring.');
-
-      const currentUser = authData.session?.user || authData.user;
-      const profile = await loadUserProfile(currentUser);
-
-      if (!profile) {
-        removePendingSelection();
-        setUserData(userDataFromProfile(null, currentUser));
-        navigateToHome();
-        setEntryState('app');
-        return;
+      if (!payload?.token || !payload?.bot) {
+        throw new Error(payload?.xato || 'Telegram kirish tokenini ololmadi.');
       }
 
-      setUserData(userDataFromProfile(profile, currentUser));
-      if (profile.yonalish) {
-        removePendingSelection();
-        navigateToHome();
-        setEntryState('app');
-        return;
-      }
+      window.localStorage.setItem(LOGIN_TOKEN_KEY, payload.token);
+      window.localStorage.setItem(LOGIN_TOKEN_STARTED_KEY, String(Date.now()));
+      pollTokenRef.current = payload.token;
+      pollDeadlineRef.current = Date.now() + (5 * 60 * 1000);
+      verifiedRef.current = false;
+      setEntryMessage('');
+      setEntryState('waiting');
 
-      const pendingSelection = getPendingSelection();
-      if (pendingSelection) {
-        setSelectionUserId(currentUserId);
-        setEntryState('selection');
-        await updateProfileSelection(currentUserId, pendingSelection);
-        return;
-      }
-
-      setSelectionUserId(currentUserId);
-      setEntryState('selection');
+      const bot = String(payload.bot).replace(/^@/, '').trim();
+      window.open(`https://t.me/${bot}?start=${encodeURIComponent(payload.token)}`, '_blank', 'noopener,noreferrer');
     } catch (error) {
       const message = error instanceof TypeError
         ? 'Internetga ulanib qayta urinib ko‘ring'
@@ -412,13 +562,39 @@ function AppEntry({ onReady }) {
       </div>
     );
   }
+  if (entryState === 'waiting') {
+    return (
+      <div className="min-h-screen bg-white flex flex-col justify-center items-center p-4 page-transition">
+        <RegisterWizard
+          mode="waiting"
+          error={entryMessage}
+          busy={isSubmitting}
+          onManualCheck={async () => {
+            setIsSubmitting(true);
+            try {
+              await pollLoginStatus(pollTokenRef.current);
+            } finally {
+              setIsSubmitting(false);
+            }
+          }}
+          onCancel={() => {
+            stopPolling(true);
+            setEntryMessage('');
+            setEntryState('register');
+          }}
+        />
+      </div>
+    );
+  }
   if (entryState === 'register') {
     return (
       <div className="min-h-screen bg-white flex flex-col justify-center items-center p-4 page-transition">
         <RegisterWizard
+          mode="selection"
           error={entryMessage}
           busy={isSubmitting}
-          onSubmitCode={handleCodeSubmit}
+          onSelectionComplete={handleBeginLogin}
+          onExistingAccount={() => handleBeginLogin(null)}
         />
       </div>
     );
