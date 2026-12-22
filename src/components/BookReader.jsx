@@ -1563,16 +1563,73 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
 
     const findItemRange = (item) => {
       const lesson = darslar[lessonIndex];
-      const normalizedText = (lesson?.bloklar || [])
-        .filter((block) => block.tur === 'matn')
+      const textBlocks = (lesson?.bloklar || [])
+        .filter((block) => block.tur === 'matn');
+      const normalizedText = textBlocks
         .map((block) => normalizeLessonText(block.qiymat || '').replace(/^\[rasm\d+\]$/gm, ''))
         .join('\n\n');
       const itemText = String(item.matn || item.text || '').replace(/\u00AD/g, '').trim();
+      if (!itemText) return null;
+
       let matchIndex = normalizedText.indexOf(itemText);
+      if (Number.isInteger(item.boshlanish) && item.boshlanish >= 0) {
+        let blockOffset = 0;
+        let closestMatch = -1;
+        let closestDistance = Number.POSITIVE_INFINITY;
+        textBlocks.forEach((block) => {
+          const blockText = normalizeLessonText(block.qiymat || '')
+            .replace(/^\[rasm\d+\]$/gm, '')
+            .replace(/\r?\n/g, ' ')
+            .replace(/[ \t]+/g, ' ')
+            .trim();
+          let candidate = blockText.indexOf(itemText);
+          while (candidate >= 0) {
+            const absoluteCandidate = blockOffset + candidate;
+            const distance = Math.abs(candidate - item.boshlanish);
+            if (distance < closestDistance) {
+              closestDistance = distance;
+              closestMatch = absoluteCandidate;
+            }
+            candidate = blockText.indexOf(itemText, candidate + Math.max(1, itemText.length));
+          }
+          blockOffset += blockText.length + 2;
+        });
+        if (closestMatch >= 0) matchIndex = closestMatch;
+      }
+      if (matchIndex < 0) {
+        const compactText = normalizedText.replace(/\s+/g, ' ');
+        const compactItem = itemText.replace(/\s+/g, ' ');
+        matchIndex = compactText.indexOf(compactItem);
+      }
       if (matchIndex < 0) return null;
-      const before = normalizedText.slice(0, matchIndex).match(/\S+/g) || [];
-      const matched = (item.matn || item.text || '').match(/\S+/g) || [];
-      return { startWord: before.length, endWord: before.length + Math.max(1, matched.length) - 1 };
+
+      let charCursor = 0;
+      const wordRanges = [];
+      const fullWords = normalizedText.match(/\S+/g) || [];
+      fullWords.forEach((word, index) => {
+        const wordText = word.replace(/\u00AD/g, '');
+        const found = normalizedText.indexOf(wordText, charCursor);
+        const start = found >= 0 ? found : charCursor;
+        const end = start + wordText.length;
+        wordRanges[index] = { start, end };
+        charCursor = end + 1;
+      });
+
+      const startWord = normalizedText.slice(0, matchIndex).match(/\S+/g)?.length || 0;
+      let endWord = startWord;
+      for (let index = 0; index < wordRanges.length; index += 1) {
+        const range = wordRanges[index];
+        if (range.start < matchIndex + itemText.length && range.end > matchIndex) endWord = index;
+      }
+
+      return {
+        startWord,
+        endWord,
+        startChar: matchIndex,
+        endChar: matchIndex + itemText.length,
+        wordRanges,
+        textBlocks,
+      };
     };
 
     const renderParagraph = (el, elIdx) => (
@@ -1592,6 +1649,23 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
             return w.globalWordIndex >= item.startWord && w.globalWordIndex <= item.endWord;
           });
           const isHighlighted = Boolean(highlightItem);
+          let leadingText = '';
+          let highlightedText = '';
+          let trailingText = '';
+          if (highlightItem) {
+            const range = findItemRange(highlightItem);
+            if (range?.wordRanges?.[w.globalWordIndex]) {
+              const wordText = w.word.replace(/\u00AD/g, '');
+              const wordRange = range.wordRanges[w.globalWordIndex];
+              const localStart = Math.max(0, range.startChar - wordRange.start);
+              const localEnd = Math.min(wordText.length, range.endChar - wordRange.start);
+              if (localEnd > localStart) {
+                leadingText = wordText.slice(0, localStart);
+                highlightedText = wordText.slice(localStart, localEnd);
+                trailingText = wordText.slice(localEnd);
+              }
+            }
+          }
           return (
             <React.Fragment key={wi}>
               {wi > 0 && ' '}
@@ -1608,12 +1682,33 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
                   });
                 }}
                 style={{
-                  ...(isHighlighted ? { background: getHighlightBackground(highlightItem?.color), borderRadius: 3, cursor: 'pointer' } : {}),
+                  ...(isHighlighted && highlightedText ? { cursor: 'pointer' } : {}),
+                  ...(!highlightedText && isHighlighted
+                    ? { background: getHighlightBackground(highlightItem?.color), borderRadius: 3, cursor: 'pointer' }
+                    : {}),
                   ...(w.bold ? { fontWeight: 700 } : {}),
                   ...(w.italic ? { fontStyle: 'italic' } : {}),
                 }}
               >
-                {JUSTIFY_TEXT ? syllabify(w.word) : w.word}
+                {highlightedText ? (
+                  <>
+                    {JUSTIFY_TEXT ? syllabify(leadingText) : leadingText}
+                    <mark
+                      style={{
+                        background: getHighlightBackground(highlightItem?.color),
+                        color: 'inherit',
+                        borderRadius: 3,
+                        padding: 0,
+                        margin: 0,
+                      }}
+                    >
+                      {JUSTIFY_TEXT ? syllabify(highlightedText) : highlightedText}
+                    </mark>
+                    {JUSTIFY_TEXT ? syllabify(trailingText) : trailingText}
+                  </>
+                ) : (
+                  JUSTIFY_TEXT ? syllabify(w.word) : w.word
+                )}
               </span>
             </React.Fragment>
           );
