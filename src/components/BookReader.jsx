@@ -94,27 +94,6 @@ function getMarkerStyle(color) {
   };
 }
 
-function mergeRanges(ranges) {
-  const sorted = ranges
-    .map((range) => ({ ...range, start: Math.max(0, range.start), end: Math.max(range.start, range.end) }))
-    .sort((a, b) => a.start - b.start || b.end - a.end);
-  const merged = [];
-  sorted.forEach((range) => {
-    const previous = merged[merged.length - 1];
-    if (!previous) {
-      merged.push({ ...range });
-      return;
-    }
-    if (range.start <= previous.end) {
-      if (range.end > previous.end) previous.end = range.end;
-      if (!previous.id && range.id) previous.id = range.id;
-      return;
-    }
-    merged.push({ ...range });
-  });
-  return merged;
-}
-
 function overlayHighlightRanges(ranges) {
   const boundaries = new Set([0]);
   ranges.forEach((range) => {
@@ -230,16 +209,17 @@ function prepareLessonData(lesson, imagesStatus = {}, includeEmptyAnchors = fals
   const usedKeys = new Set();
 
   const addTextParagraph = (paragraph, blockId, blockText, textStart) => {
-    const segments = paragraph.match(/\*\*[^*]+\*\*|\*[^*]+\*|[^*]+/g) || [paragraph];
+    const segments = Array.from(paragraph.matchAll(/\*\*[^*]+\*\*|\*[^*]+\*|[^*]+/g));
     let wordInPara = 0;
-    const words = segments.flatMap((segment) => {
+    const words = segments.flatMap((segmentMatch) => {
+      const segment = segmentMatch[0];
       const bold = segment.startsWith('**') && segment.endsWith('**');
       const italic = !bold && segment.startsWith('*') && segment.endsWith('*');
       const content = bold ? segment.slice(2, -2) : italic ? segment.slice(1, -1) : segment;
-      let localChar = 0;
-      return content.split(/\s+/).filter(Boolean).map((word) => {
-        const paragraphOffset = Math.max(0, paragraph.indexOf(word, localChar));
-        localChar = paragraphOffset + word.length;
+      const contentOffset = segmentMatch.index + (bold ? 2 : italic ? 1 : 0);
+      return Array.from(content.matchAll(/\S+/g)).map((wordMatch) => {
+        const word = wordMatch[0];
+        const paragraphOffset = contentOffset + wordMatch.index;
         return {
           word,
           bold,
@@ -281,10 +261,13 @@ function prepareLessonData(lesson, imagesStatus = {}, includeEmptyAnchors = fals
     for (let paragraphIndex = 0; paragraphIndex < paragraphs.length;) {
       const current = paragraphs[paragraphIndex];
       if (current.paragraph) {
-        const paragraphText = current.paragraph.trim();
+        const paragraphText = current.paragraph
+          .replace(/\r?\n/g, ' ')
+          .replace(/[ \t]+/g, ' ')
+          .trim();
         const found = blockText.indexOf(paragraphText, blockCharCursor);
         const textStart = found >= 0 ? found : blockCharCursor;
-        blockCharCursor = textStart + paragraphText.length + 2;
+        blockCharCursor = textStart + paragraphText.length;
         addTextParagraph(paragraphText, blockId, blockText, textStart);
         paragraphIndex += 1;
         continue;
@@ -834,6 +817,7 @@ export default function BookReader({ level, lessons, onClose, onFinish, ...props
 function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
   const { language, t } = useLanguage();
   const areaRef = useRef(null);
+  const selectedHighlightRef = useRef(null);
   const columnViewportRef = useRef(null);
   const columnContentRef = useRef(null);
   const columnPageRef = useRef(0);
@@ -1474,21 +1458,73 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
     window.setTimeout(() => {
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed || !sel.toString().trim()) {
-        setSaveBtn(null);
+        if (!selectedHighlightRef.current) setSaveBtn(null);
         return;
       }
       const range = sel.rangeCount ? sel.getRangeAt(0) : null;
       if (!range || !areaRef.current) return;
       if (!areaRef.current.contains(range.commonAncestorContainer)
         && range.commonAncestorContainer !== areaRef.current) {
+        selectedHighlightRef.current = null;
         setSaveBtn(null);
         return;
       }
+      const getElement = (node) => (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement);
+      const anchorElement = getElement(sel.anchorNode);
+      const focusElement = getElement(sel.focusNode);
+      const anchorParagraph = anchorElement?.closest?.('p[data-block-id]');
+      const focusParagraph = focusElement?.closest?.('p[data-block-id]');
+      const anchorBlockId = anchorParagraph?.dataset.blockId || null;
+      const focusBlockId = focusParagraph?.dataset.blockId || null;
+      const selectedParagraphs = Array.from(areaRef.current.querySelectorAll('p[data-block-id]'))
+        .map((paragraph) => {
+          const words = Array.from(paragraph.querySelectorAll('[data-char-start][data-char-end]'))
+            .filter((word) => {
+              try {
+                return range.intersectsNode(word);
+              } catch {
+                return false;
+              }
+            });
+          if (!words.length) return null;
+          const starts = words.map((word) => Number(word.dataset.charStart)).filter(Number.isFinite);
+          const ends = words.map((word) => Number(word.dataset.charEnd)).filter(Number.isFinite);
+          if (!starts.length || !ends.length) return null;
+          const blockId = paragraph.dataset.blockId || null;
+          return {
+            blockId,
+            start: Math.min(...starts),
+            end: Math.max(...ends),
+          };
+        })
+        .filter((entry) => entry && entry.blockId && entry.end > entry.start);
+      console.log('[BookReader highlight selection]', {
+        anchorNode: sel.anchorNode,
+        anchorParent: anchorElement,
+        anchorBlockId,
+        focusNode: sel.focusNode,
+        focusParent: focusElement,
+        focusBlockId,
+        selectedParagraphs: selectedParagraphs.map(({ blockId, start, end }) => ({ blockId, start, end })),
+      });
+      if (!selectedParagraphs.length) {
+        selectedHighlightRef.current = null;
+        setSaveBtn(null);
+        return;
+      }
+      selectedHighlightRef.current = selectedParagraphs.length
+        ? {
+          ranges: selectedParagraphs.map(({ blockId, start, end }) => ({ blockId, start, end })),
+          text: sel.toString().replace(/\u00AD/g, '').replace(/[ \t]+/g, ' ').replace(/\r?\n/g, ' ').trim(),
+          screenIndex,
+          lessonIndex: screens[screenIndex]?.lessonIndex,
+        }
+        : null;
       const rect = range.getBoundingClientRect();
       if (!rect.width && !rect.height) return;
       setSaveBtn({ x: rect.left + rect.width / 2 - 115, y: rect.top });
     }, 50);
-  }, []);
+  }, [screenIndex, screens]);
 
   useEffect(() => {
     document.addEventListener('selectionchange', handleSelectionChange);
@@ -1503,76 +1539,23 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
 
   const handleSaveSelection = useCallback(() => {
     const sel = window.getSelection();
-    if (!sel || sel.isCollapsed) return;
-    let anchorSpan = sel.anchorNode?.parentElement?.closest?.('[data-w]');
-    let focusSpan = sel.focusNode?.parentElement?.closest?.('[data-w]');
-    if (anchorSpan && focusSpan) {
-      const firstRange = sel.getRangeAt(0).cloneRange();
-      const anchorIndex = Number(anchorSpan.dataset.w);
-      const focusIndex = Number(focusSpan.dataset.w);
-      if (anchorIndex <= focusIndex) {
-        firstRange.setStartBefore(anchorSpan.firstChild || anchorSpan);
-        firstRange.setEndAfter(focusSpan.lastChild || focusSpan);
-      } else {
-        firstRange.setStartBefore(focusSpan.firstChild || focusSpan);
-        firstRange.setEndAfter(anchorSpan.lastChild || anchorSpan);
-      }
-      sel.removeAllRanges();
-      sel.addRange(firstRange);
-    }
-    anchorSpan = sel.anchorNode?.parentElement?.closest?.('[data-w]');
-    focusSpan = sel.focusNode?.parentElement?.closest?.('[data-w]');
-    const text = sel.toString()
-      .replace(/\u00AD/g, '')
-      .replace(/[ \t]+/g, ' ')
-      .replace(/\r?\n/g, ' ')
-      .trim();
-    if (!text) return;
-
-    const scr = screens[screenIndex];
-    if (!scr || scr.type !== 'text' || !scr.page) return;
-
-    const lesson = darslar[scr.lessonIndex];
+    const snapshot = selectedHighlightRef.current;
+    const getElement = (node) => (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement);
+    const anchorElement = getElement(sel?.anchorNode);
+    const focusElement = getElement(sel?.focusNode);
+    console.log('[BookReader highlight save]', {
+      anchorNode: sel?.anchorNode || null,
+      anchorParent: anchorElement || null,
+      anchorBlockId: anchorElement?.closest?.('[data-block-id]')?.dataset.blockId || null,
+      focusNode: sel?.focusNode || null,
+      focusParent: focusElement || null,
+      focusBlockId: focusElement?.closest?.('[data-block-id]')?.dataset.blockId || null,
+      savedRanges: snapshot?.ranges || [],
+    });
+    if (!snapshot?.ranges?.length) return;
+    const lessonIndex = snapshot.lessonIndex;
+    const lesson = darslar[lessonIndex];
     const textBlocks = (lesson?.bloklar || []).filter((block) => block.tur === 'matn');
-    let block = null;
-    let blockIndex = -1;
-    let normalizedBlock = '';
-    const startSpan = anchorSpan;
-    const endSpan = focusSpan;
-    const anchorStart = startSpan ? Number(startSpan.dataset.charStart) : -1;
-    const anchorEnd = startSpan ? Number(startSpan.dataset.charEnd) : -1;
-    const focusStart = endSpan ? Number(endSpan.dataset.charStart) : -1;
-    const focusEnd = endSpan ? Number(endSpan.dataset.charEnd) : -1;
-    let blockStart = Math.min(
-      Number.isFinite(anchorStart) ? anchorStart : Number.POSITIVE_INFINITY,
-      Number.isFinite(focusStart) ? focusStart : Number.POSITIVE_INFINITY,
-    );
-    if (!Number.isFinite(blockStart)) blockStart = -1;
-    let blockEnd = Math.max(
-      Number.isFinite(anchorEnd) ? anchorEnd : -1,
-      Number.isFinite(focusEnd) ? focusEnd : -1,
-    );
-    const blockId = startSpan?.closest?.('[data-block-id]')?.dataset.blockId
-      || endSpan?.closest?.('[data-block-id]')?.dataset.blockId
-      || null;
-    for (let index = 0; index < textBlocks.length; index += 1) {
-      const normalized = normalizeLessonText(textBlocks[index].qiymat || '')
-        .replace(/^\[rasm\d+\]$/gm, '')
-        .replace(/\r?\n/g, ' ')
-        .replace(/[ \t]+/g, ' ')
-        .trim();
-      const candidateId = String(textBlocks[index].id || textBlocks[index].kalit || `text-${index}`).slice(0, 100);
-      if (candidateId === blockId) {
-        block = textBlocks[index];
-        blockIndex = index;
-        normalizedBlock = normalized;
-      }
-    }
-    if (!block || !Number.isFinite(blockStart) || blockStart < 0) {
-      window.alert('Belgilangan matn blok topilmadi');
-      return;
-    }
-    if (!Number.isFinite(blockEnd) || blockEnd <= blockStart) blockEnd = blockStart + text.length;
     const lessonId = typeof lesson?.id === 'string'
       && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(lesson.id)
       ? lesson.id
@@ -1582,19 +1565,45 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
       : lesson?.fan === 'jahon'
         ? 'jahon'
         : null;
-    void addHighlight({
-      dars_id: lessonId,
-      blok_id: String(block.id || block.kalit || `text-${blockIndex}`).slice(0, 100),
-      boshlanish: blockStart,
-      tugash: blockEnd,
-      matn: text.slice(0, 1000),
-      rang: normalizeHighlightColor(highlightColor),
-      kontekst_oldi: normalizedBlock.slice(Math.max(0, blockStart - 80), blockStart),
-      kontekst_keyin: normalizedBlock.slice(blockEnd, blockEnd + 80),
-      dars_sarlavha: String(lesson?.sarlavha || lesson?.title || '').slice(0, 200),
-      fan: fanValue,
-    }).then(() => {
-      sel.removeAllRanges();
+    const payloads = snapshot.ranges.map((range) => {
+      const blockIndex = textBlocks.findIndex((candidate, index) => (
+        String(candidate.id || candidate.kalit || `text-${index}`).slice(0, 100) === range.blockId
+      ));
+      if (blockIndex < 0) return null;
+      const block = textBlocks[blockIndex];
+      const normalizedBlock = normalizeLessonText(block.qiymat || '')
+        .replace(/^\[rasm\d+\]$/gm, '')
+        .replace(/\r?\n/g, ' ')
+        .replace(/[ \t]+/g, ' ')
+        .trim();
+      const blockStart = Math.max(0, range.start);
+      const blockEnd = Math.min(normalizedBlock.length, range.end);
+      if (blockEnd <= blockStart) return null;
+      const text = normalizedBlock.slice(blockStart, blockEnd)
+        .replace(/\u00AD/g, '')
+        .replace(/[ \t]+/g, ' ')
+        .trim();
+      if (!text) return null;
+      return {
+        dars_id: lessonId,
+        blok_id: range.blockId,
+        boshlanish: blockStart,
+        tugash: blockEnd,
+        matn: text.slice(0, 1000),
+        rang: normalizeHighlightColor(highlightColor),
+        kontekst_oldi: normalizedBlock.slice(Math.max(0, blockStart - 80), blockStart),
+        kontekst_keyin: normalizedBlock.slice(blockEnd, blockEnd + 80),
+        dars_sarlavha: String(lesson?.sarlavha || lesson?.title || '').slice(0, 200),
+        fan: fanValue,
+      };
+    }).filter(Boolean);
+    if (!payloads.length) {
+      window.alert('Belgilangan matn blok topilmadi');
+      return;
+    }
+    void Promise.all(payloads.map((payload) => addHighlight(payload))).then(() => {
+      selectedHighlightRef.current = null;
+      sel?.removeAllRanges();
       setSaveBtn(null);
       setSavedTrigger((t) => t + 1);
       setHighlightToast("Muhim ma'lumot saqlandi");
@@ -1604,7 +1613,7 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
         ? 'Bu matn allaqachon saqlangan'
         : error.message);
     });
-  }, [screens, screenIndex, levelId, highlightColor, darslar, level]);
+  }, [highlightColor, darslar]);
 
   // ─── Tap va Swipe ───
   const hasSelection = useCallback(() => {
@@ -1669,77 +1678,6 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
       || (!s.dars_id && s.lessonIndex === lessonIndex)
     ));
 
-    const findItemRange = (item) => {
-      const lesson = darslar[lessonIndex];
-      const textBlocks = (lesson?.bloklar || [])
-        .filter((block) => block.tur === 'matn');
-      const normalizedText = textBlocks
-        .map((block) => normalizeLessonText(block.qiymat || '').replace(/^\[rasm\d+\]$/gm, ''))
-        .join('\n\n');
-      const itemText = String(item.matn || item.text || '').replace(/\u00AD/g, '').trim();
-      if (!itemText) return null;
-
-      let matchIndex = normalizedText.indexOf(itemText);
-      if (Number.isInteger(item.boshlanish) && item.boshlanish >= 0) {
-        let blockOffset = 0;
-        let closestMatch = -1;
-        let closestDistance = Number.POSITIVE_INFINITY;
-        textBlocks.forEach((block) => {
-          const blockText = normalizeLessonText(block.qiymat || '')
-            .replace(/^\[rasm\d+\]$/gm, '')
-            .replace(/\r?\n/g, ' ')
-            .replace(/[ \t]+/g, ' ')
-            .trim();
-          let candidate = blockText.indexOf(itemText);
-          while (candidate >= 0) {
-            const absoluteCandidate = blockOffset + candidate;
-            const distance = Math.abs(candidate - item.boshlanish);
-            if (distance < closestDistance) {
-              closestDistance = distance;
-              closestMatch = absoluteCandidate;
-            }
-            candidate = blockText.indexOf(itemText, candidate + Math.max(1, itemText.length));
-          }
-          blockOffset += blockText.length + 2;
-        });
-        if (closestMatch >= 0) matchIndex = closestMatch;
-      }
-      if (matchIndex < 0) {
-        const compactText = normalizedText.replace(/\s+/g, ' ');
-        const compactItem = itemText.replace(/\s+/g, ' ');
-        matchIndex = compactText.indexOf(compactItem);
-      }
-      if (matchIndex < 0) return null;
-
-      let charCursor = 0;
-      const wordRanges = [];
-      const fullWords = normalizedText.match(/\S+/g) || [];
-      fullWords.forEach((word, index) => {
-        const wordText = word.replace(/\u00AD/g, '');
-        const found = normalizedText.indexOf(wordText, charCursor);
-        const start = found >= 0 ? found : charCursor;
-        const end = start + wordText.length;
-        wordRanges[index] = { start, end };
-        charCursor = end + 1;
-      });
-
-      const startWord = normalizedText.slice(0, matchIndex).match(/\S+/g)?.length || 0;
-      let endWord = startWord;
-      for (let index = 0; index < wordRanges.length; index += 1) {
-        const range = wordRanges[index];
-        if (range.start < matchIndex + itemText.length && range.end > matchIndex) endWord = index;
-      }
-
-      return {
-        startWord,
-        endWord,
-        startChar: matchIndex,
-        endChar: matchIndex + itemText.length,
-        wordRanges,
-        textBlocks,
-      };
-    };
-
     const renderParagraph = (el, elIdx) => (
       (() => {
         const paragraphStart = el.textStart || 0;
@@ -1786,7 +1724,7 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
             const wordEnd = word.charEnd;
             if (wordEnd <= rangeStart || wordStart >= rangeEnd) return;
             if (wordStart > cursor) {
-              nodes.push(el.blockText.slice(cursor, wordStart));
+              nodes.push(el.blockText.slice(cursor, wordStart).replace(/\*+/g, ''));
               cursor = wordStart;
             }
             const localStart = Math.max(rangeStart, wordStart);
@@ -1817,7 +1755,7 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
             );
             cursor = Math.max(cursor, localEnd);
           });
-          if (cursor < rangeEnd) nodes.push(el.blockText.slice(cursor, rangeEnd));
+          if (cursor < rangeEnd) nodes.push(el.blockText.slice(cursor, rangeEnd).replace(/\*+/g, ''));
           return highlighted
             ? <mark key={`mark-${elIdx}-${rangeStart}-${rangeEnd}`} style={getMarkerStyle(segmentColor)}>{nodes}</mark>
             : nodes;
