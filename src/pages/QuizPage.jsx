@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Clock3, X, Zap } from 'lucide-react';
 import {
   clearQuizSession,
@@ -14,6 +14,8 @@ import {
 import { refreshHolat } from '../lib/faollik';
 import QuizDrakoBlink from '../components/QuizDrakoBlink';
 import './QuizPage.css';
+
+const ANSWER_SECONDS = 15;
 
 function xatoXabari(error) {
   if (error === 'kut') return 'Juda ko‘p urinish, biroz kuting';
@@ -41,9 +43,51 @@ export default function QuizPage({
   const [examStatus, setExamStatus] = useState(null);
   const stoppedRef = useRef(false);
 
-  const refreshXp = () => {
+  const refreshXp = useCallback(() => {
     void refreshHolat().catch(() => {});
-  };
+  }, []);
+
+  const submitAnswer = useCallback(async (variant) => {
+    if (!sessionId || !active?.savol || loading) return;
+    setLoading(true);
+    setError('');
+    try {
+      const data = await testJavob({
+        sessiyaId: sessionId,
+        savolId: active.savol.id,
+        variant,
+      });
+      if (!data?.ok) {
+        setError(xatoXabari(data?.xato));
+        return;
+      }
+      setAnswerResult(data);
+      refreshXp();
+      if (data.tugadi) {
+        clearQuizSession();
+        setResult(data.natija);
+        setSessionId(null);
+      }
+    } catch {
+      setError('Internetga ulanib qayta urinib ko‘ring');
+    } finally {
+      setLoading(false);
+    }
+  }, [sessionId, active, loading, refreshXp]);
+
+  const stopExam = useCallback(async () => {
+    if (stoppedRef.current || !sessionId) return;
+    stoppedRef.current = true;
+    try {
+      await testTugat(sessionId);
+    } catch {
+      // Foydalanuvchi xabari asosiy holatda saqlanadi.
+    }
+    clearQuizSession();
+    setSessionId(null);
+    setResult({ bekor: true });
+    setScreen('stopped');
+  }, [sessionId]);
 
   useEffect(() => {
     let activeRequest = true;
@@ -74,7 +118,7 @@ export default function QuizPage({
           refreshXp();
         } else if (data?.ok) {
           setActive(data);
-          setRemaining(Number(data.qolgan_soniya) || 0);
+          setRemaining(ANSWER_SECONDS);
           setScreen('question');
         } else {
           clearQuizSession();
@@ -84,7 +128,7 @@ export default function QuizPage({
       })
       .catch(() => activeRequest && setError('Internetga ulanib qayta urinib ko‘ring'));
     return () => { activeRequest = false; };
-  }, [sessionId]);
+  }, [sessionId, refreshXp]);
 
   useEffect(() => {
     if (screen !== 'question' || !active || remaining <= 0 || answerResult) return undefined;
@@ -99,7 +143,7 @@ export default function QuizPage({
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [screen, active?.savol?.id, remaining, answerResult]);
+  }, [screen, active, remaining, answerResult, submitAnswer]);
 
   useEffect(() => {
     if (tur !== 'imtihon' || screen !== 'question') return undefined;
@@ -113,7 +157,7 @@ export default function QuizPage({
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('popstate', onPop);
     };
-  }, [tur, screen, sessionId]);
+  }, [tur, screen, stopExam]);
 
   useEffect(() => {
     if (tur !== 'imtihon' || screen !== 'question') return undefined;
@@ -139,6 +183,7 @@ export default function QuizPage({
     setError('');
     setAnswerResult(null);
     setSelected(null);
+    stoppedRef.current = false;
     try {
       const data = await testBoshlash({ tur, darsId, levelId });
       if (!data?.ok) {
@@ -155,7 +200,7 @@ export default function QuizPage({
       storeQuizSession(data.sessiya_id);
       setSessionId(data.sessiya_id);
       setActive(data);
-      setRemaining(Number(data.qolgan_soniya) || 0);
+      setRemaining(ANSWER_SECONDS);
       setScreen('question');
     } catch {
       setError('Internetga ulanib qayta urinib ko‘ring');
@@ -164,36 +209,8 @@ export default function QuizPage({
     }
   };
 
-  const submitAnswer = async (variant) => {
-    if (!sessionId || !active?.savol || loading) return;
-    setLoading(true);
-    setError('');
-    try {
-      const data = await testJavob({
-        sessiyaId: sessionId,
-        savolId: active.savol.id,
-        variant,
-      });
-      if (!data?.ok) {
-        setError(xatoXabari(data?.xato));
-        return;
-      }
-      setAnswerResult(data);
-      refreshXp();
-      if (data.tugadi) {
-        clearQuizSession();
-        setResult(data.natija);
-        setSessionId(null);
-      }
-    } catch {
-      setError('Internetga ulanib qayta urinib ko‘ring');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const selectAnswer = (variant) => {
-    if (selected !== null || answerResult || loading) return;
+    if (answerResult || loading) return;
     setSelected(variant);
   };
 
@@ -207,27 +224,35 @@ export default function QuizPage({
       setActive((previous) => ({
         ...previous,
         joriy: answerResult.keyingi.joriy,
-        qolgan_soniya: answerResult.keyingi.qolgan_soniya,
+        qolgan_soniya: ANSWER_SECONDS,
         savol: answerResult.keyingi.savol,
       }));
-      setRemaining(Number(answerResult.keyingi.qolgan_soniya) || 0);
+      setRemaining(ANSWER_SECONDS);
       setSelected(null);
       setAnswerResult(null);
     }
   };
 
-  const stopExam = async () => {
-    if (stoppedRef.current || !sessionId) return;
-    stoppedRef.current = true;
-    try {
-      await testTugat(sessionId);
-    } catch {
-      // Foydalanuvchi xabari asosiy holatda saqlanadi.
+  const exitQuiz = async () => {
+    if (loading) return;
+    if (tur === 'imtihon') {
+      await stopExam();
+      onNavigateHome?.();
+      return;
+    }
+    if (sessionId) {
+      setLoading(true);
+      try {
+        await testTugat(sessionId);
+      } catch {
+        setError('Testdan chiqib bo‘lmadi. Qayta urinib ko‘ring.');
+        setLoading(false);
+        return;
+      }
     }
     clearQuizSession();
     setSessionId(null);
-    setResult({ bekor: true });
-    setScreen('stopped');
+    onNavigateHome?.();
   };
 
   if (screen === 'stopped') {
@@ -277,6 +302,15 @@ export default function QuizPage({
     return (
       <main className="quiz-page quiz-question-page page-transition">
         <header className="quiz-question-topbar">
+          <button
+            type="button"
+            className="quiz-question-exit"
+            onClick={() => void exitQuiz()}
+            disabled={loading}
+          >
+            <ArrowLeft size={15} />
+            Chiqish
+          </button>
           <div className="quiz-progress-track" aria-label={`Savol ${current + 1}, jami ${total}`}>
             {Array.from({ length: total }, (_, index) => (
               <span key={index} className={index <= current ? 'is-active' : ''} />
@@ -295,9 +329,10 @@ export default function QuizPage({
               return (
                 <button
                   type="button"
-                  className={`quiz-option${isCorrect ? ' is-correct' : ''}${isWrong ? ' is-wrong' : ''}`}
+                  className={`quiz-option${isSelected ? ' is-selected' : ''}${isCorrect ? ' is-correct' : ''}${isWrong ? ' is-wrong' : ''}`}
                   key={variant.i}
-                  disabled={selected !== null || submitted || loading}
+                  disabled={submitted || loading}
+                  aria-pressed={isSelected}
                   onClick={() => selectAnswer(variant.i)}
                 >
                   <span className="quiz-option-letter">{String.fromCharCode(65 + variant.i)}</span>
@@ -354,7 +389,7 @@ export default function QuizPage({
             <div className="quiz-hero-card">
               <div className="quiz-hero-sparkle">✦</div>
               <div className="quiz-hero-copy">
-                <span className="quiz-hero-tag"><Clock3 size={14} /> 2 DAQIQA</span>
+                <span className="quiz-hero-tag"><Clock3 size={14} /> 15 SEK / SAVOL</span>
                 <h2>{tur === 'imtihon' ? 'Unit imtihoni' : tur === 'mini' ? 'Mini-test' : 'Bugungi mini-quiz'}</h2>
                 <p>{tur === 'imtihon' ? 'Vaqt ichida savollarga javob bering.' : 'Bilimingizni sinab ko‘ring.'}</p>
               </div>
@@ -366,7 +401,7 @@ export default function QuizPage({
               <div className="quiz-intro-stats">
                 <span><Check size={16} /> 10 savol</span>
                 <i />
-                <span><Clock3 size={16} /> ~2 daqiqa</span>
+                <span><Clock3 size={16} /> ~2.5 daqiqa</span>
                 <i />
                 <span><Zap size={16} /> XP</span>
               </div>

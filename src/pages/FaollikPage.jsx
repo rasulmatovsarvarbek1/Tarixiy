@@ -407,12 +407,29 @@ export default function FaollikPage({ route, onNavigate, onContinueReading }) {
   const [selectedMonth, setSelectedMonth] = useState(() => monthParts(today));
   const [monthRows, setMonthRows] = useState([]);
   const [weekRows, setWeekRows] = useState([]);
-  const [sheet, setSheet] = useState('');
+  const [planInfoOpen, setPlanInfoOpen] = useState(false);
+  const planInfoRef = useRef(null);
   const [selectedPackage, setSelectedPackage] = useState(null);
   const [purchasePending, setPurchasePending] = useState(false);
   const [purchaseError, setPurchaseError] = useState('');
   const [toast, setToast] = useState('');
   const [monthError, setMonthError] = useState('');
+
+  useEffect(() => {
+    if (!planInfoOpen) return undefined;
+    const closeOnOutsideClick = (event) => {
+      if (!planInfoRef.current?.contains(event.target)) setPlanInfoOpen(false);
+    };
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setPlanInfoOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [planInfoOpen]);
 
   useEffect(() => {
     if (snapshot.authenticated !== null) return undefined;
@@ -725,14 +742,41 @@ export default function FaollikPage({ route, onNavigate, onContinueReading }) {
                   </div>
                 </div>
                 <div className="mt-4 flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setSheet('plan')}
-                    aria-label="Reja haqida"
-                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#F5F5F5] text-[#5B5B5B]"
-                  >
-                    <Info size={21} />
-                  </button>
+                  <div ref={planInfoRef} className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setPlanInfoOpen((open) => !open)}
+                      aria-label="Reja haqida"
+                      aria-expanded={planInfoOpen}
+                      aria-haspopup="dialog"
+                      className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#F5F5F5] text-[#5B5B5B]"
+                    >
+                      <Info size={21} />
+                    </button>
+                    {planInfoOpen && (
+                      <div
+                        role="dialog"
+                        aria-label="Bugungi reja haqida"
+                        onPointerDown={(event) => event.stopPropagation()}
+                        className="absolute left-0 top-[calc(100%+8px)] z-30 w-[270px] max-w-[calc(100vw-48px)] rounded-2xl border border-[#E2E8F0] bg-white p-4 text-[#1E293B] shadow-xl"
+                      >
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <h2 className="text-sm font-bold">Bugungi reja</h2>
+                          <button
+                            type="button"
+                            onClick={() => setPlanInfoOpen(false)}
+                            aria-label="Yopish"
+                            className="flex h-7 w-7 items-center justify-center rounded-lg text-[#64748B] active:scale-95"
+                          >
+                            <X size={17} />
+                          </button>
+                        </div>
+                        <p className="text-xs leading-relaxed text-[#64748B]">
+                          Har kuni kamida 15 daqiqa dars qiling va 20 tanga oling. 15 daqiqaga yetgan kunlaringiz kalendarda yashil bo‘lib belgilanadi.
+                        </p>
+                      </div>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={onContinueReading}
@@ -857,31 +901,6 @@ export default function FaollikPage({ route, onNavigate, onContinueReading }) {
                 {purchasePending ? 'Kutilmoqda…' : 'Sotib olish'}
               </button>
             </div>
-          </section>
-        </div>
-      )}
-
-      {sheet && (
-        <div className="fixed inset-0 z-[300] flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4">
-          <section className="w-full max-w-md rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-base font-bold">{sheet === 'plan' ? 'Bugungi reja' : 'Muz zaxirasi'}</h2>
-              <button type="button" onClick={() => setSheet('')} aria-label="Yopish">
-                <X size={20} />
-              </button>
-            </div>
-            <p className="text-sm leading-relaxed text-[#6F6A62]">
-              {sheet === 'plan'
-                ? 'Har kuni kamida 15 daqiqa dars qiling va 20 tanga oling. 15 daqiqaga yetgan kunlaringiz kalendarda yashil bo‘lib belgilanadi.'
-                : 'Muz darsga kira olmaydigan kuningizni himoya qiladi. Bir yoki bir necha kun darsga kira olmasangiz, qaytib kirganingizda muz avtomatik sarflanadi va joriy ko‘rsatgichingiz uzilmaydi. Muz faqat o‘tkazib yuborilgan kunlaringizni to‘liq qoplay olsa sarflanadi. Yetmasa muz saqlanib qoladi va ko‘rsatgich boshidan boshlanadi.'}
-            </p>
-            <button
-              type="button"
-              onClick={() => setSheet('')}
-              className="mt-4 w-full rounded-xl bg-[#F1F1F1] py-3 text-sm font-bold"
-            >
-              Yopish
-            </button>
           </section>
         </div>
       )}
