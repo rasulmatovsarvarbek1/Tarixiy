@@ -38,6 +38,7 @@ import { getFaollikSnapshot, subscribeToFaollik } from '../lib/faollik';
 import {
   getCachedHighlights,
   getHighlightsSnapshot,
+  mergeHighlightItems,
   removeHighlight,
   subscribeToHighlights,
 } from '../lib/highlights';
@@ -745,7 +746,7 @@ export default function HomePage({
      SUB-PAGE: SAQLANGAN
   ═══════════════════════════════════════════════════════════════ */
   if (activeSubPage === 'saqlangan') {
-    const allSaved = highlightSnapshot.all;
+    const allSaved = mergeHighlightItems(highlightSnapshot.all);
     const titleOptions = [...new Set(allSaved.map((item) => item.dars_sarlavha || item.lessonTitle).filter(Boolean))];
     const findHighlightLesson = (item) => {
       if (!item.dars_id) return null;

@@ -48,18 +48,64 @@ export function normalizeHighlightColor(value) {
 
 function mapRow(row) {
   if (!row) return null;
+  const startChar = Number(row.boshlanish ?? row.startChar ?? row.start ?? 0);
+  const endChar = Number(row.tugash ?? row.endChar ?? row.end ?? startChar);
   return {
     ...row,
     levelId: row.dars_id || row.levelId || null,
+    blockId: row.blok_id || row.blockId || null,
+    startChar,
+    endChar,
     lessonIndex: 0,
-    startWord: Number(row.boshlanish || 0),
-    endWord: Number(row.tugash || row.boshlanish || 0),
+    startWord: Number(row.startWord ?? 0),
+    endWord: Number(row.endWord ?? row.startWord ?? 0),
     text: row.matn || '',
     color: normalizeHighlightColor(row.rang),
     lessonTitle: row.dars_sarlavha || '',
     grade: row.fan ? (row.fan === 'jahon' ? 'Jahon tarixi' : 'O‘zbekiston tarixi') : '',
     createdAt: row.yaratilgan ? new Date(row.yaratilgan).getTime() : Date.now(),
   };
+}
+
+export function mergeHighlightItems(items) {
+  const sorted = (items || []).slice().sort((a, b) => {
+    const aTime = Number(a.createdAt || 0);
+    const bTime = Number(b.createdAt || 0);
+    return bTime - aTime;
+  });
+  const kept = [];
+  sorted.forEach((item) => {
+    const color = normalizeHighlightColor(item.color || item.rang);
+    const blockId = String(item.blockId || item.blok_id || '');
+    const start = Number(item.startChar);
+    const end = Number(item.endChar);
+    let mergedInto = null;
+    if (blockId && Number.isFinite(start) && Number.isFinite(end) && end > start) {
+      mergedInto = kept.find((current) => {
+        if (String(current.blockId || current.blok_id || '') !== blockId) return false;
+        if (normalizeHighlightColor(current.color || current.rang) !== color) return false;
+        const currentStart = Number(current.startChar);
+        const currentEnd = Number(current.endChar);
+        return Number.isFinite(currentStart)
+          && Number.isFinite(currentEnd)
+          && start <= currentEnd
+          && end >= currentStart;
+      });
+    }
+    if (mergedInto) {
+      const currentStart = Number(mergedInto.startChar);
+      const currentEnd = Number(mergedInto.endChar);
+      mergedInto.startChar = Math.min(currentStart, start);
+      mergedInto.endChar = Math.max(currentEnd, end);
+      mergedInto.text = [mergedInto.text || mergedInto.matn || '', item.text || item.matn || '']
+        .filter(Boolean)
+        .join(' ');
+      mergedInto.matn = mergedInto.text;
+    } else {
+      kept.push({ ...item, blockId: blockId || null, color });
+    }
+  });
+  return kept;
 }
 
 async function getSession() {

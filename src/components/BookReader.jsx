@@ -77,6 +77,89 @@ function normalizeContent(content) {
   return normalized ? normalized.split(/\n\n+/) : [];
 }
 
+function normalizeHighlightKey(color) {
+  return normalizeHighlightColor(color);
+}
+
+function getMarkerStyle(color) {
+  const varValue = getHighlightBackground(color);
+  return {
+    color: 'inherit',
+    background: `linear-gradient(transparent 8%, ${varValue} 8%, ${varValue} 92%, transparent 92%)`,
+    borderRadius: 3,
+    padding: '0 0.12em',
+    margin: '0 -0.12em',
+    WebkitBoxDecorationBreak: 'clone',
+    boxDecorationBreak: 'clone',
+  };
+}
+
+function mergeRanges(ranges) {
+  const sorted = ranges
+    .map((range) => ({ ...range, start: Math.max(0, range.start), end: Math.max(range.start, range.end) }))
+    .sort((a, b) => a.start - b.start || b.end - a.end);
+  const merged = [];
+  sorted.forEach((range) => {
+    const previous = merged[merged.length - 1];
+    if (!previous) {
+      merged.push({ ...range });
+      return;
+    }
+    if (range.start <= previous.end) {
+      if (range.end > previous.end) previous.end = range.end;
+      if (!previous.id && range.id) previous.id = range.id;
+      return;
+    }
+    merged.push({ ...range });
+  });
+  return merged;
+}
+
+function overlayHighlightRanges(ranges) {
+  const boundaries = new Set([0]);
+  ranges.forEach((range) => {
+    boundaries.add(range.start);
+    boundaries.add(range.end);
+  });
+  const points = Array.from(boundaries).sort((a, b) => a - b);
+  const segments = [];
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const start = points[index];
+    const end = points[index + 1];
+    if (end <= start) continue;
+    const covering = ranges.filter((range) => range.start <= start && range.end >= end);
+    if (!covering.length) continue;
+    const top = covering[covering.length - 1];
+    segments.push({ start, end, color: top.color, id: top.id });
+  }
+  return segments.sort((a, b) => a.start - b.start);
+}
+
+function mergeSameColorSegments(text, segments) {
+  const sorted = segments.slice().sort((a, b) => a.start - b.start);
+  const merged = [];
+  sorted.forEach((segment) => {
+    const previous = merged[merged.length - 1];
+    if (!previous) {
+      merged.push({ ...segment });
+      return;
+    }
+    const sameColor = normalizeHighlightKey(previous.color) === normalizeHighlightKey(segment.color);
+    if (!sameColor) {
+      merged.push({ ...segment });
+      return;
+    }
+    const gap = text.slice(previous.end, segment.start);
+    if (segment.start <= previous.end || /^[\s.,;!?:"'“”‘’()[\]{}…\-–—]*$/u.test(gap)) {
+      previous.end = Math.max(previous.end, segment.end);
+      if (!previous.id && segment.id) previous.id = segment.id;
+    } else {
+      merged.push({ ...segment });
+    }
+  });
+  return merged;
+}
+
 const IMAGE_MARKER_LINE_PATTERN = /^\[rasm(\d+)\]$/i;
 
 function getImageUrl(block) {
@@ -146,24 +229,33 @@ function prepareLessonData(lesson, imagesStatus = {}, includeEmptyAnchors = fals
   let paraCounter = 0;
   const usedKeys = new Set();
 
-  const addTextParagraph = (paragraph) => {
+  const addTextParagraph = (paragraph, blockId, blockText, textStart) => {
     const segments = paragraph.match(/\*\*[^*]+\*\*|\*[^*]+\*|[^*]+/g) || [paragraph];
     let wordInPara = 0;
     const words = segments.flatMap((segment) => {
       const bold = segment.startsWith('**') && segment.endsWith('**');
       const italic = !bold && segment.startsWith('*') && segment.endsWith('*');
       const content = bold ? segment.slice(2, -2) : italic ? segment.slice(1, -1) : segment;
-      return content.split(/\s+/).filter(Boolean).map((word) => ({
-        word,
-        bold,
-        italic,
-        paraIndex: paraCounter,
-        wordInPara: wordInPara++,
-        globalWordIndex: globalWordIndex++,
-      }));
+      let localChar = 0;
+      return content.split(/\s+/).filter(Boolean).map((word) => {
+        const paragraphOffset = Math.max(0, paragraph.indexOf(word, localChar));
+        localChar = paragraphOffset + word.length;
+        return {
+          word,
+          bold,
+          italic,
+          paraIndex: paraCounter,
+          wordInPara: wordInPara++,
+          globalWordIndex: globalWordIndex++,
+          blockId,
+          blockText,
+          charStart: textStart + paragraphOffset,
+          charEnd: textStart + paragraphOffset + word.length,
+        };
+      });
     });
     if (words.length) {
-      units.push({ type: 'paragraph', paraIndex: paraCounter, words });
+      units.push({ type: 'paragraph', paraIndex: paraCounter, blockId, blockText, text: paragraph, textStart, words });
       paraCounter += 1;
     }
   };
@@ -179,10 +271,21 @@ function prepareLessonData(lesson, imagesStatus = {}, includeEmptyAnchors = fals
     if (block.tur !== 'matn') return;
 
     const paragraphs = textBlocks.get(blockIndex) || [];
+    const blockId = String(block.id || block.kalit || `text-${blockIndex}`).slice(0, 100);
+    const blockText = normalizeLessonText(block.qiymat || '')
+      .replace(/^\[rasm\d+\]$/gm, '')
+      .replace(/\r?\n/g, ' ')
+      .replace(/[ \t]+/g, ' ')
+      .trim();
+    let blockCharCursor = 0;
     for (let paragraphIndex = 0; paragraphIndex < paragraphs.length;) {
       const current = paragraphs[paragraphIndex];
       if (current.paragraph) {
-        addTextParagraph(current.paragraph);
+        const paragraphText = current.paragraph.trim();
+        const found = blockText.indexOf(paragraphText, blockCharCursor);
+        const textStart = found >= 0 ? found : blockCharCursor;
+        blockCharCursor = textStart + paragraphText.length + 2;
+        addTextParagraph(paragraphText, blockId, blockText, textStart);
         paragraphIndex += 1;
         continue;
       }
@@ -1401,6 +1504,24 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
   const handleSaveSelection = useCallback(() => {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed) return;
+    let anchorSpan = sel.anchorNode?.parentElement?.closest?.('[data-w]');
+    let focusSpan = sel.focusNode?.parentElement?.closest?.('[data-w]');
+    if (anchorSpan && focusSpan) {
+      const firstRange = sel.getRangeAt(0).cloneRange();
+      const anchorIndex = Number(anchorSpan.dataset.w);
+      const focusIndex = Number(focusSpan.dataset.w);
+      if (anchorIndex <= focusIndex) {
+        firstRange.setStartBefore(anchorSpan.firstChild || anchorSpan);
+        firstRange.setEndAfter(focusSpan.lastChild || focusSpan);
+      } else {
+        firstRange.setStartBefore(focusSpan.firstChild || focusSpan);
+        firstRange.setEndAfter(anchorSpan.lastChild || anchorSpan);
+      }
+      sel.removeAllRanges();
+      sel.addRange(firstRange);
+    }
+    anchorSpan = sel.anchorNode?.parentElement?.closest?.('[data-w]');
+    focusSpan = sel.focusNode?.parentElement?.closest?.('[data-w]');
     const text = sel.toString()
       .replace(/\u00AD/g, '')
       .replace(/[ \t]+/g, ' ')
@@ -1411,60 +1532,47 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
     const scr = screens[screenIndex];
     if (!scr || scr.type !== 'text' || !scr.page) return;
 
-    const anchorSpan = sel.anchorNode?.parentElement?.closest?.('[data-w]');
-    const focusSpan = sel.focusNode?.parentElement?.closest?.('[data-w]');
-    let startWord = anchorSpan ? parseInt(anchorSpan.dataset.w) : scr.page.startWord;
-    let endWord = focusSpan ? parseInt(focusSpan.dataset.w) : scr.page.startWord + scr.page.wordCount - 1;
-    if (startWord > endWord) [startWord, endWord] = [endWord, startWord];
-
     const lesson = darslar[scr.lessonIndex];
     const textBlocks = (lesson?.bloklar || []).filter((block) => block.tur === 'matn');
     let block = null;
     let blockIndex = -1;
-    let blockStart = -1;
     let normalizedBlock = '';
-    let cumulativeWordCount = 0;
+    const startSpan = anchorSpan;
+    const endSpan = focusSpan;
+    const anchorStart = startSpan ? Number(startSpan.dataset.charStart) : -1;
+    const anchorEnd = startSpan ? Number(startSpan.dataset.charEnd) : -1;
+    const focusStart = endSpan ? Number(endSpan.dataset.charStart) : -1;
+    const focusEnd = endSpan ? Number(endSpan.dataset.charEnd) : -1;
+    let blockStart = Math.min(
+      Number.isFinite(anchorStart) ? anchorStart : Number.POSITIVE_INFINITY,
+      Number.isFinite(focusStart) ? focusStart : Number.POSITIVE_INFINITY,
+    );
+    if (!Number.isFinite(blockStart)) blockStart = -1;
+    let blockEnd = Math.max(
+      Number.isFinite(anchorEnd) ? anchorEnd : -1,
+      Number.isFinite(focusEnd) ? focusEnd : -1,
+    );
+    const blockId = startSpan?.closest?.('[data-block-id]')?.dataset.blockId
+      || endSpan?.closest?.('[data-block-id]')?.dataset.blockId
+      || null;
     for (let index = 0; index < textBlocks.length; index += 1) {
       const normalized = normalizeLessonText(textBlocks[index].qiymat || '')
         .replace(/^\[rasm\d+\]$/gm, '')
         .replace(/\r?\n/g, ' ')
         .replace(/[ \t]+/g, ' ')
         .trim();
-      const wordCount = normalized.match(/\S+/g)?.length || 0;
-      if (!block && startWord >= cumulativeWordCount && startWord < cumulativeWordCount + wordCount) {
-        const localStartWord = startWord - cumulativeWordCount;
-        const blockWords = normalized.match(/\S+/g) || [];
-        let approximateChar = 0;
-        for (let wordIndex = 0; wordIndex < localStartWord && wordIndex < blockWords.length; wordIndex += 1) {
-          approximateChar += blockWords[wordIndex].length + 1;
-        }
-        let match = normalized.indexOf(text);
-        let bestMatch = match;
-        let bestDistance = match >= 0 ? Math.abs(match - approximateChar) : Number.POSITIVE_INFINITY;
-        while (match >= 0) {
-          match = normalized.indexOf(text, match + Math.max(1, text.length));
-          if (match >= 0) {
-            const distance = Math.abs(match - approximateChar);
-            if (distance < bestDistance) {
-              bestMatch = match;
-              bestDistance = distance;
-            }
-          }
-        }
-        if (bestMatch >= 0) {
-          block = textBlocks[index];
-          blockIndex = index;
-          blockStart = bestMatch;
-          normalizedBlock = normalized;
-        }
+      const candidateId = String(textBlocks[index].id || textBlocks[index].kalit || `text-${index}`).slice(0, 100);
+      if (candidateId === blockId) {
+        block = textBlocks[index];
+        blockIndex = index;
+        normalizedBlock = normalized;
       }
-      cumulativeWordCount += wordCount;
     }
-    if (!block) {
+    if (!block || !Number.isFinite(blockStart) || blockStart < 0) {
       window.alert('Belgilangan matn blok topilmadi');
       return;
     }
-    const blockEnd = blockStart + text.length;
+    if (!Number.isFinite(blockEnd) || blockEnd <= blockStart) blockEnd = blockStart + text.length;
     const lessonId = typeof lesson?.id === 'string'
       && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(lesson.id)
       ? lesson.id
@@ -1633,87 +1741,113 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
     };
 
     const renderParagraph = (el, elIdx) => (
-      <p
-        lang="uz"
-        key={`p-${elIdx}`}
-        style={{
-          ...textStyle,
-          textIndent: el.cont ? 0 : '1.5em',
-          margin: 0,
-        }}
-      >
-        {el.words.map((w, wi) => {
-          const highlightItem = lessonSaved.find((item) => {
-            const range = findItemRange(item);
-            if (range) return w.globalWordIndex >= range.startWord && w.globalWordIndex <= range.endWord;
-            return w.globalWordIndex >= item.startWord && w.globalWordIndex <= item.endWord;
-          });
-          const isHighlighted = Boolean(highlightItem);
-          let leadingText = '';
-          let highlightedText = '';
-          let trailingText = '';
-          if (highlightItem) {
-            const range = findItemRange(highlightItem);
-            if (range?.wordRanges?.[w.globalWordIndex]) {
-              const wordText = w.word.replace(/\u00AD/g, '');
-              const wordRange = range.wordRanges[w.globalWordIndex];
-              const localStart = Math.max(0, range.startChar - wordRange.start);
-              const localEnd = Math.min(wordText.length, range.endChar - wordRange.start);
-              if (localEnd > localStart) {
-                leadingText = wordText.slice(0, localStart);
-                highlightedText = wordText.slice(localStart, localEnd);
-                trailingText = wordText.slice(localEnd);
-              }
-            }
+      (() => {
+        const paragraphStart = el.textStart || 0;
+        const paragraphEnd = paragraphStart + (el.text || '').length;
+        const ranges = lessonSaved.map((item) => {
+          const itemText = String(item.matn || item.text || '').replace(/\u00AD/g, '').trim();
+          const sameBlock = el.blockId && item.blockId
+            ? String(el.blockId) === String(item.blockId)
+            : String(item.blok_id || '') === String(el.blockId || '');
+          let start = Number(item.startChar);
+          let end = Number(item.endChar);
+          if (!sameBlock) return null;
+          const exactSlice = Number.isFinite(start) && Number.isFinite(end) && end > start
+            ? el.blockText.slice(start, end).replace(/\u00AD/g, '').trim()
+            : '';
+          const itemTextNormalized = itemText.replace(/\s+/g, ' ');
+          const exactMatches = exactSlice && (
+            exactSlice === itemText
+            || exactSlice.replace(/\s+/g, ' ') === itemTextNormalized
+          );
+          if (!exactMatches) {
+            if (!itemText || !el.blockText) return null;
+            start = el.blockText.indexOf(itemText);
+            end = start >= 0 ? start + itemText.length : -1;
           }
-          return (
-            <React.Fragment key={wi}>
-              {wi > 0 && ' '}
+          if (end <= start || end <= paragraphStart || start >= paragraphEnd) return null;
+          return {
+            start: Math.max(start, paragraphStart),
+            end: Math.min(end, paragraphEnd),
+            color: item.color || item.rang,
+            id: item.id,
+          };
+        }).filter(Boolean);
+        const segments = mergeSameColorSegments(
+          el.blockText || el.text || '',
+          overlayHighlightRanges(ranges),
+        );
+
+        const renderRange = (rangeStart, rangeEnd, highlighted, segmentColor, segmentId) => {
+          const nodes = [];
+          let cursor = rangeStart;
+          el.words.forEach((word, wordIndex) => {
+            const wordStart = word.charStart;
+            const wordEnd = word.charEnd;
+            if (wordEnd <= rangeStart || wordStart >= rangeEnd) return;
+            if (wordStart > cursor) {
+              nodes.push(el.blockText.slice(cursor, wordStart));
+              cursor = wordStart;
+            }
+            const localStart = Math.max(rangeStart, wordStart);
+            const localEnd = Math.min(rangeEnd, wordEnd);
+            if (localEnd <= localStart) return;
+            const wordText = el.blockText.slice(localStart, localEnd);
+            const piece = JUSTIFY_TEXT ? syllabify(wordText) : wordText;
+            nodes.push(
               <span
-                data-w={w.globalWordIndex}
+                key={`wr-${elIdx}-${wordIndex}-${rangeStart}`}
+                data-w={word.globalWordIndex}
+                data-char-start={wordStart}
+                data-char-end={wordEnd}
                 onClick={(event) => {
-                  if (!highlightItem) return;
+                  if (!highlighted) return;
                   event.stopPropagation();
                   const rect = event.currentTarget.getBoundingClientRect();
-                  setHighlightMenu({
-                    id: highlightItem.id,
-                    x: rect.left + rect.width / 2,
-                    y: rect.top,
-                  });
+                  setHighlightMenu({ id: segmentId, x: rect.left + rect.width / 2, y: rect.top });
                 }}
                 style={{
-                  ...(isHighlighted && highlightedText ? { cursor: 'pointer' } : {}),
-                  ...(!highlightedText && isHighlighted
-                    ? { background: getHighlightBackground(highlightItem?.color), borderRadius: 3, cursor: 'pointer' }
-                    : {}),
-                  ...(w.bold ? { fontWeight: 700 } : {}),
-                  ...(w.italic ? { fontStyle: 'italic' } : {}),
+                  cursor: highlighted ? 'pointer' : undefined,
+                  fontWeight: word.bold ? 700 : undefined,
+                  fontStyle: word.italic ? 'italic' : undefined,
                 }}
               >
-                {highlightedText ? (
-                  <>
-                    {JUSTIFY_TEXT ? syllabify(leadingText) : leadingText}
-                    <mark
-                      style={{
-                        background: getHighlightBackground(highlightItem?.color),
-                        color: 'inherit',
-                        borderRadius: 3,
-                        padding: 0,
-                        margin: 0,
-                      }}
-                    >
-                      {JUSTIFY_TEXT ? syllabify(highlightedText) : highlightedText}
-                    </mark>
-                    {JUSTIFY_TEXT ? syllabify(trailingText) : trailingText}
-                  </>
-                ) : (
-                  JUSTIFY_TEXT ? syllabify(w.word) : w.word
-                )}
-              </span>
-            </React.Fragment>
-          );
-        })}
-      </p>
+                {piece}
+              </span>,
+            );
+            cursor = Math.max(cursor, localEnd);
+          });
+          if (cursor < rangeEnd) nodes.push(el.blockText.slice(cursor, rangeEnd));
+          return highlighted
+            ? <mark key={`mark-${elIdx}-${rangeStart}-${rangeEnd}`} style={getMarkerStyle(segmentColor)}>{nodes}</mark>
+            : nodes;
+        };
+
+        const content = [];
+        let cursor = paragraphStart;
+        segments.forEach((segment) => {
+          if (segment.start > cursor) content.push(...renderRange(cursor, segment.start, false));
+          content.push(renderRange(segment.start, segment.end, true, segment.color, segment.id));
+          cursor = Math.max(cursor, segment.end);
+        });
+        if (cursor < paragraphEnd) content.push(...renderRange(cursor, paragraphEnd, false));
+        if (!segments.length) content.push(...renderRange(paragraphStart, paragraphEnd, false));
+
+        return (
+          <p
+            lang="uz"
+            key={`p-${elIdx}`}
+            data-block-id={el.blockId || ''}
+            style={{
+              ...textStyle,
+              textIndent: el.cont ? 0 : '1.5em',
+              margin: 0,
+            }}
+          >
+            {content}
+          </p>
+        );
+      })()
     );
 
     const renderImageGroup = (group, elIdx) => {
