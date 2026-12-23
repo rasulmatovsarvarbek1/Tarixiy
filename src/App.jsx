@@ -733,10 +733,23 @@ function MainApp({ userData: initialUserData, onLogout }) {
   const [isLessonOpen, setIsLessonOpen] = useState(false);
   const [isResourcesGamesOpen, setIsResourcesGamesOpen] = useState(false);
 
-  // Darslik, viktorina yoki Resurslar bo'limining O'yinlar sahifasi ochilganda navbar yashiriladi.
-  // Boshqa barcha sahifalarda navbar DOIMO ko'rinadi.
+  // Reader/quiz, resurslar o'yinlari va maxsus sub-sahifalarda pastki navbar yashiriladi.
   const isResourcesTab = activeTab === 'resources' || activeTab === 'more';
-  const shouldHideBottomNav = isLessonOpen || quizPath || (isResourcesTab && isResourcesGamesOpen);
+  const homeSubPageHidesBottomNav = activeTab === 'home' && [
+    'suhbatlar',
+    'support-chat',
+    'referral-page',
+    '/calendar',
+    '/bilimdonlar',
+    '/ranking',
+    'magazin',
+  ].includes(homeSubPage);
+  const shouldHideBottomNav = isLessonOpen
+    || quizPath
+    || Boolean(activityPath)
+    || (isResourcesTab && isResourcesGamesOpen)
+    || homeSubPageHidesBottomNav
+    || (activeTab === 'profile' && profileSubPage !== 'main');
 
   return (
     <div className="min-h-screen bg-[#F1F5F9] text-[#1E293B] flex justify-center selection:bg-[#E8B84B] selection:text-[#0D1117]">
