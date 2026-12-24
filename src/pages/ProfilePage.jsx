@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Menu,
   Edit2,
@@ -24,13 +25,26 @@ import {
   X,
   Check,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  Camera,
+  Plus,
+  Image as ImageIcon
 } from 'lucide-react';
 import { useLanguage } from '../lib/language';
+import { profileBackgrounds } from '../data/profileBackgrounds';
+import { supabase } from '../lib/supabase';
+import {
+  checkUsernameAvailability,
+  getUsernameFormatError,
+  normalizeUsername,
+  saveUsernameProfile,
+} from '../lib/username';
 
 export default function ProfilePage({
   userData,
   onUpdateUserData,
+  profileBackgroundState = { selectedId: null, ownedIds: [], loading: false, error: '' },
+  onApplyProfileBackground,
   onLogout,
   currentPage: externalCurrentPage,
   setCurrentPage: setExternalCurrentPage,
@@ -48,11 +62,22 @@ export default function ProfilePage({
   const [editProfileSource, setEditProfileSource] = useState('main'); // 'main' | 'settings_menu'
   const [emptyPageTitle, setEmptyPageTitle] = useState('');
   const [logoutError, setLogoutError] = useState('');
+  const [pendingBackgroundId, setPendingBackgroundId] = useState(null);
+  const [isApplyingBackground, setIsApplyingBackground] = useState(false);
+  const [backgroundError, setBackgroundError] = useState('');
+  const [isBackgroundSheetOpen, setIsBackgroundSheetOpen] = useState(false);
+  const [isAvatarSheetOpen, setIsAvatarSheetOpen] = useState(false);
+  const [avatarUrl, setAvatarUrl] = useState(userData?.avatarUrl || '');
+  const cameraInputRef = useRef(null);
+  const galleryInputRef = useRef(null);
 
   // Har bir sahifaga kirilganda sahifa avtomatik eng tepasiga ko'tariladi
   const navigateTo = (page, source = null) => {
     if (page === 'edit_profile' && source) {
       setEditProfileSource(source);
+    }
+    if (currentPage === 'edit_profile' && page !== 'edit_profile') {
+      setPendingBackgroundId(null);
     }
     setCurrentPage(page);
   };
@@ -66,18 +91,20 @@ export default function ProfilePage({
 
   // Profil tahrirlash ma'lumotlari (Form state)
   const [profileForm, setProfileForm] = useState({
-    firstName: userData?.fullName ? userData.fullName.split(' ')[0] : 'Akmalxon',
-    lastName: userData?.fullName ? userData.fullName.split(' ').slice(1).join(' ') : 'Saidmurodov',
-    username: 'user5251306',
-    userId: '5251306',
+    firstName: userData?.fullName ? userData.fullName.split(' ')[0] : '',
+    username: userData?.username || '',
+    userId: userData?.profileId || '',
     birthDate: '2005-04-12',
     gender: 'Erkak',
     phone: userData?.phone || '+998 90 771-02-91',
-    email: 'akmalxon@gmail.com',
   });
+  const [editUsernameStatus, setEditUsernameStatus] = useState('idle');
+  const [editUsernameStatusText, setEditUsernameStatusText] = useState('');
+  const [editUsernameSaveError, setEditUsernameSaveError] = useState('');
+  const editUsernameCheckRef = useRef(0);
 
   // Donat formasi holati
-  const [donateName, setDonateName] = useState(profileForm.firstName + ' ' + profileForm.lastName);
+  const [donateName, setDonateName] = useState(profileForm.firstName);
   const [donateAmount, setDonateAmount] = useState('50000');
   const [donatePayment, setDonatePayment] = useState('payme');
 
@@ -86,6 +113,20 @@ export default function ProfilePage({
   const [giftReceiver, setGiftReceiver] = useState('');
   const [giftType, setGiftType] = useState('month'); // 'month' | 'year'
   const [giftPayment, setGiftPayment] = useState('payme');
+  const activeBackgroundId = pendingBackgroundId
+    ?? profileBackgroundState.selectedId
+    ?? 8;
+  const selectedBackground = profileBackgrounds.find(
+    (background) => background.id === profileBackgroundState.selectedId,
+  );
+  const availableEditBackgrounds = profileBackgrounds.filter(
+    (background) => background.id < 10 || profileBackgroundState.ownedIds.includes(background.id),
+  );
+  const pendingBackground = profileBackgrounds.find(
+    (background) => background.id === activeBackgroundId,
+  );
+  const editHeroBackground = pendingBackground
+    || profileBackgrounds.find((background) => background.id === 8);
 
   const languages = [
     { code: 'uz', name: "O'zbekcha", flag: '🇺🇿' },
@@ -100,18 +141,171 @@ export default function ProfilePage({
     }, 3000);
   };
 
+  useEffect(() => {
+    if (currentPage !== 'edit_profile') return undefined;
+    const normalized = normalizeUsername(profileForm.username);
+    const requestId = ++editUsernameCheckRef.current;
+
+    if (!normalized) {
+      setEditUsernameStatus('idle');
+      setEditUsernameStatusText('');
+      setEditUsernameSaveError('');
+      return undefined;
+    }
+
+    if (normalized === normalizeUsername(userData?.username || '')) {
+      setEditUsernameStatus('available');
+      setEditUsernameStatusText('Bo‘sh ✓');
+      setEditUsernameSaveError('');
+      return undefined;
+    }
+
+    const formatError = getUsernameFormatError(normalized);
+    if (formatError) {
+      setEditUsernameStatus('invalid');
+      setEditUsernameStatusText('Noto‘g‘ri format');
+      setEditUsernameSaveError('');
+      return undefined;
+    }
+
+    setEditUsernameStatus('checking');
+    setEditUsernameStatusText('Tekshirilmoqda...');
+    setEditUsernameSaveError('');
+    const timeoutId = window.setTimeout(async () => {
+      try {
+        const isAvailable = await checkUsernameAvailability(normalized);
+        if (requestId !== editUsernameCheckRef.current) return;
+        setEditUsernameStatus(isAvailable ? 'available' : 'taken');
+        setEditUsernameStatusText(isAvailable ? 'Bo‘sh ✓' : 'Band');
+      } catch (error) {
+        if (requestId !== editUsernameCheckRef.current) return;
+        setEditUsernameStatus('error');
+        setEditUsernameStatusText(error?.message || 'Tahallusni tekshirib bo‘lmadi');
+      }
+    }, 400);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [profileForm.username, currentPage, userData?.username]);
+
   const handleSaveProfile = (e) => {
     e.preventDefault();
-    const fullName = `${profileForm.firstName} ${profileForm.lastName}`.trim();
-    if (onUpdateUserData) {
-      onUpdateUserData({
-        ...userData,
-        fullName: fullName || userData?.fullName,
-        phone: profileForm.phone,
-      });
+    if (!profileForm.firstName.trim()) {
+      setEditUsernameSaveError('Ismingizni kiriting');
+      return;
     }
-    showToast(t('Shaxsiy maʼlumotlar saqlandi!'));
-    navigateTo(editProfileSource || 'main');
+    if (['checking', 'taken', 'invalid', 'error'].includes(editUsernameStatus)) return;
+
+    const username = normalizeUsername(profileForm.username)
+      || `user${profileForm.userId}`;
+    void (async () => {
+      try {
+        const savedProfile = await saveUsernameProfile(profileForm.firstName.trim(), username);
+        const savedUsername = normalizeUsername(
+          savedProfile?.tahallus
+          || savedProfile?.username
+          || username,
+        );
+        if (onUpdateUserData) {
+          onUpdateUserData({
+            ...userData,
+            fullName: savedProfile?.ism || savedProfile?.full_name || profileForm.firstName.trim(),
+            phone: profileForm.phone,
+            avatarUrl,
+            username: savedUsername,
+          });
+        }
+        setProfileForm((current) => ({ ...current, username: savedUsername }));
+        setEditUsernameSaveError('');
+        showToast(t('Shaxsiy maʼlumotlar saqlandi!'));
+        navigateTo(editProfileSource || 'main');
+      } catch (error) {
+        const message = String(error?.message || '');
+        setEditUsernameSaveError(
+          /band|occupied|taken|exists/i.test(message)
+            ? 'Bu tahallus band'
+            : message || 'Profilni saqlab bo‘lmadi',
+        );
+      }
+    })();
+  };
+
+  const handleApplyBackground = async () => {
+    if (!activeBackgroundId || !onApplyProfileBackground) return;
+    setIsApplyingBackground(true);
+    setBackgroundError('');
+    try {
+      await onApplyProfileBackground(activeBackgroundId);
+      showToast(t('Profil foni saqlandi'));
+    } catch (error) {
+      console.error('Profil fonini saqlab bo‘lmadi:', error);
+      setBackgroundError(error.message || t('Profil fonini saqlab bo‘lmadi'));
+    } finally {
+      setIsApplyingBackground(false);
+    }
+  };
+
+  const resizeAvatarImage = (file) => new Promise((resolve, reject) => {
+    if (!file || !file.type.startsWith('image/')) {
+      reject(new Error('Rasm fayli tanlanmadi'));
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Rasmni o‘qib bo‘lmadi'));
+    reader.onload = () => {
+      const image = new window.Image();
+      image.onerror = () => reject(new Error('Rasmni ochib bo‘lmadi'));
+      image.onload = () => {
+        const size = 400;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const context = canvas.getContext('2d');
+        if (!context) {
+          reject(new Error('Rasmni qayta ishlab bo‘lmadi'));
+          return;
+        }
+
+        const scale = Math.max(size / image.width, size / image.height);
+        const width = image.width * scale;
+        const height = image.height * scale;
+        context.drawImage(image, (size - width) / 2, (size - height) / 2, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.86));
+      };
+      image.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+
+  const handleAvatarFile = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    try {
+      const resizedAvatar = await resizeAvatarImage(file);
+      setAvatarUrl(resizedAvatar);
+      setIsAvatarSheetOpen(false);
+      onUpdateUserData?.({
+        ...userData,
+        avatarUrl: resizedAvatar,
+      });
+      if (supabase) {
+        const { data, error } = await supabase.auth.getUser();
+        if (!error && data?.user) {
+          await supabase.auth.updateUser({
+            data: {
+              ...data.user.user_metadata,
+              avatar_url: resizedAvatar,
+            },
+          });
+        }
+      }
+      showToast(t('Profil rasmi saqlandi'));
+    } catch (error) {
+      console.error('Profil rasmini yuklab bo‘lmadi:', error);
+      showToast(error?.message || t('Rasmni yuklab bo‘lmadi'));
+    }
   };
 
   const openEmptyPage = (title) => {
@@ -453,6 +647,45 @@ export default function ProfilePage({
           </div>
         </div>
 
+        <div className="relative mb-24">
+          <div className="relative h-44 overflow-hidden rounded-3xl bg-[#F1F5F9]">
+            {editHeroBackground && (
+              <img
+                src={editHeroBackground.src}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 h-full w-full object-cover"
+              />
+            )}
+            <button
+              type="button"
+              onClick={() => setIsBackgroundSheetOpen(true)}
+              className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full border border-white/40 bg-white/85 text-[#1E293B] shadow-sm backdrop-blur-md transition active:scale-95"
+              aria-label={t('Orqa fonni o‘zgartirish')}
+            >
+              <Plus className="h-6 w-6" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsAvatarSheetOpen(true)}
+            className="absolute -bottom-14 left-1/2 h-28 w-28 -translate-x-1/2 rounded-full border-4 border-white bg-[#F1F5F9] shadow-lg"
+            aria-label={t('Profil rasmini o‘zgartirish')}
+          >
+            {avatarUrl ? (
+              <img src={avatarUrl} alt={t('Profil rasmi')} className="h-full w-full rounded-full object-cover" />
+            ) : (
+              <span className="flex h-full w-full items-center justify-center text-4xl font-black text-[#1E40AF]">
+                {profileForm.firstName?.trim()?.[0]?.toUpperCase() || 'U'}
+              </span>
+            )}
+            <span className="absolute -right-1 -top-1 flex h-9 w-9 items-center justify-center rounded-full border-2 border-white bg-[#1E40AF] text-white shadow-md">
+              <Camera className="h-4 w-4" />
+            </span>
+          </button>
+        </div>
+
         <form onSubmit={handleSaveProfile} className="space-y-3 sm:space-y-4">
           {/* Asosiy ma'lumotlar */}
           <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-3.5 sm:p-4 space-y-3 sm:space-y-3.5 shadow-sm">
@@ -472,13 +705,45 @@ export default function ProfilePage({
             </div>
 
             <div>
-              <label className="text-[10px] sm:text-xs text-[#64748B] block mb-1 font-medium">{t('Familiya / Tahallus')}</label>
+              <label className="text-[10px] sm:text-xs text-[#64748B] block mb-1 font-medium">{t('Tahallus')}</label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[#64748B]">@</span>
+                <input
+                  type="text"
+                  value={profileForm.username}
+                  onChange={(e) => setProfileForm({ ...profileForm, username: normalizeUsername(e.target.value) })}
+                  placeholder={`user${profileForm.userId}`}
+                  maxLength={20}
+                  autoComplete="username"
+                  className="w-full px-7 py-2.5 sm:py-3 bg-white border border-[#E2E8F0] focus:border-[#E8B84B] rounded-xl text-xs sm:text-sm text-[#0F172A] placeholder-[#94A3B8] outline-none transition"
+                />
+              </div>
+              {editUsernameStatusText && (
+                <p
+                  role="status"
+                  className={`mt-1.5 text-xs font-bold ${
+                    editUsernameStatus === 'available'
+                      ? 'text-emerald-600'
+                      : editUsernameStatus === 'taken' || editUsernameStatus === 'invalid' || editUsernameStatus === 'error'
+                        ? 'text-red-600'
+                        : 'text-[#64748B]'
+                  }`}
+                >
+                  {editUsernameStatusText}
+                </p>
+              )}
+              {editUsernameSaveError && (
+                <p role="alert" className="mt-1.5 text-xs font-bold text-red-600">{editUsernameSaveError}</p>
+              )}
+            </div>
+
+            <div>
+              <label className="text-[10px] sm:text-xs text-[#64748B] block mb-1 font-medium">{t('ID')}</label>
               <input
                 type="text"
-                value={profileForm.lastName}
-                onChange={(e) => setProfileForm({ ...profileForm, lastName: e.target.value })}
-                placeholder={t('Familiyangiz')}
-                className="w-full px-3 sm:px-4 py-2.5 sm:py-3 bg-white border border-[#E2E8F0] focus:border-[#E8B84B] rounded-xl text-xs sm:text-sm text-[#0F172A] placeholder-[#94A3B8] outline-none transition"
+                value={profileForm.userId}
+                readOnly
+                className="w-full px-3 sm:px-4 py-2.5 sm:py-3 bg-[#F1F5F9] border border-[#E2E8F0] rounded-xl text-xs sm:text-sm text-[#64748B] outline-none"
               />
             </div>
 
@@ -529,26 +794,155 @@ export default function ProfilePage({
               />
             </div>
 
-            <div>
-              <label className="text-[10px] sm:text-xs text-[#64748B] block mb-1 font-medium">{t('E-pochta')}</label>
-              <input
-                type="email"
-                value={profileForm.email}
-                onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
-                placeholder="example@mail.com"
-                className="w-full px-3 sm:px-4 py-2.5 sm:py-3 bg-white border border-[#E2E8F0] focus:border-[#E8B84B] rounded-xl text-xs sm:text-sm text-[#0F172A] placeholder-[#94A3B8] outline-none transition"
-              />
-            </div>
           </div>
 
           {/* Saqlash tugmasi */}
           <button
             type="submit"
-            className="w-full py-3.5 sm:py-4 rounded-2xl bg-[#E8B84B] hover:bg-[#D4A437] text-[#0C0F18] font-bold text-sm sm:text-base shadow-lg shadow-[#E8B84B]/20 active:scale-[0.98] transition cursor-pointer"
+            disabled={
+              !profileForm.firstName.trim()
+              || ['checking', 'taken', 'invalid', 'error'].includes(editUsernameStatus)
+            }
+            className="w-full py-3.5 sm:py-4 rounded-2xl bg-[#E8B84B] hover:bg-[#D4A437] text-[#0C0F18] font-bold text-sm sm:text-base shadow-lg shadow-[#E8B84B]/20 active:scale-[0.98] transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
           >
             {t('Saqlash')}
           </button>
         </form>
+
+        <input
+          ref={cameraInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="hidden"
+          onChange={handleAvatarFile}
+        />
+        <input
+          ref={galleryInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={handleAvatarFile}
+        />
+
+        {isAvatarSheetOpen && createPortal(
+          <div className="pointer-events-none fixed inset-0 z-[9999] flex items-end justify-center">
+            <button
+              type="button"
+              onClick={() => setIsAvatarSheetOpen(false)}
+              className="pointer-events-auto fixed inset-0 cursor-default bg-black/30 backdrop-blur-[2px]"
+              aria-label={t('Yopish')}
+            />
+            <div
+              className="pointer-events-auto relative z-10 w-full max-w-[430px] rounded-t-[32px] border-t border-[#E2E8F0] bg-white p-5 pb-8 shadow-[0_-12px_40px_rgba(0,0,0,0.2)]"
+              style={{ animation: 'gift-sheet-up 0.28s cubic-bezier(0.22,1,0.36,1) both' }}
+            >
+              <div className="relative mb-4 flex items-center">
+                <div className="mx-auto h-1 w-10 rounded-full bg-[#CBD5E1]" />
+                <button
+                  type="button"
+                  onClick={() => setIsAvatarSheetOpen(false)}
+                  className="absolute right-0 flex h-8 w-8 items-center justify-center rounded-full bg-[#F1F5F9] text-[#64748B]"
+                  aria-label={t('Yopish')}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <h2 className="mb-3 text-center text-base font-black text-[#0F172A]">{t('Profil rasmini tanlang')}</h2>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => cameraInputRef.current?.click()}
+                  className="flex min-h-24 flex-col items-center justify-center gap-2 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] text-sm font-bold text-[#1E293B] active:scale-[0.98]"
+                >
+                  <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#E0F2FE] text-[#0284C7]">
+                    <Camera className="h-5 w-5" />
+                  </span>
+                  {t('Suratga olish')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => galleryInputRef.current?.click()}
+                  className="flex min-h-24 flex-col items-center justify-center gap-2 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] text-sm font-bold text-[#1E293B] active:scale-[0.98]"
+                >
+                  <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#FEF3C7] text-[#D97706]">
+                    <ImageIcon className="h-5 w-5" />
+                  </span>
+                  {t('Galereya')}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+        {isBackgroundSheetOpen && createPortal(
+          <div className="pointer-events-none fixed inset-0 z-[9999] flex items-end justify-center">
+            <button
+              type="button"
+              onClick={() => setIsBackgroundSheetOpen(false)}
+              className="pointer-events-auto fixed inset-0 cursor-default bg-black/30 backdrop-blur-[2px]"
+              aria-label={t('Yopish')}
+            />
+            <div
+              className="pointer-events-auto relative z-10 flex max-h-[78vh] w-full max-w-[430px] flex-col rounded-t-[32px] border-t border-[#E2E8F0] bg-white p-5 pb-8 shadow-[0_-12px_40px_rgba(0,0,0,0.2)]"
+              style={{ animation: 'gift-sheet-up 0.28s cubic-bezier(0.22,1,0.36,1) both' }}
+            >
+              <div className="relative mb-4 flex items-center">
+                <div className="mx-auto h-1 w-10 rounded-full bg-[#CBD5E1]" />
+                <button
+                  type="button"
+                  onClick={() => setIsBackgroundSheetOpen(false)}
+                  className="absolute right-0 flex h-8 w-8 items-center justify-center rounded-full bg-[#F1F5F9] text-[#64748B]"
+                  aria-label={t('Yopish')}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <h2 className="mb-3 text-lg font-black text-[#0F172A]">{t('Orqa fonni o‘zgartirish')}</h2>
+              {(backgroundError || profileBackgroundState.error) && (
+                <p className="mb-3 text-xs text-red-600" role="alert">
+                  {backgroundError || profileBackgroundState.error}
+                </p>
+              )}
+              <div className="grid max-h-[52vh] grid-cols-2 gap-3 overflow-y-auto pr-1">
+                {availableEditBackgrounds.map((background) => (
+                  <button
+                    type="button"
+                    key={background.id}
+                    onClick={() => setPendingBackgroundId(background.id)}
+                    aria-pressed={activeBackgroundId === background.id}
+                    aria-label={t('Profil foni {id}', { id: background.id })}
+                    className={`overflow-hidden rounded-2xl border-2 transition active:scale-[0.98] ${
+                      activeBackgroundId === background.id
+                        ? 'border-[#E8B84B] shadow-sm'
+                        : 'border-[#E2E8F0]'
+                    }`}
+                  >
+                    <img
+                      src={background.src}
+                      alt=""
+                      className="aspect-[4/3] w-full object-cover"
+                      loading="lazy"
+                    />
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void handleApplyBackground();
+                  setIsBackgroundSheetOpen(false);
+                }}
+                disabled={!activeBackgroundId || isApplyingBackground}
+                className="mt-4 w-full rounded-2xl bg-[#E8B84B] py-3.5 text-sm font-bold text-[#0C0F18] shadow-lg shadow-[#E8B84B]/20 transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isApplyingBackground ? t('Saqlanmoqda...') : t('Qo‘llash')}
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
       </div>
     );
   }
@@ -1176,13 +1570,31 @@ export default function ProfilePage({
   ═══════════════════════════════════════════════════════════════ */
   return (
     <div className="w-full max-w-md mx-auto min-h-screen bg-white text-[#1E293B] pb-24 sm:pb-28 relative overflow-hidden page-transition">
-      {renderToast()}
-      {renderLangModal()}
+      {selectedBackground && (
+        <>
+          <img
+            src={selectedBackground.src}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-x-0 top-0 z-0 h-[340px] w-full object-cover"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 top-0 z-0 h-[340px]"
+            style={{
+              background: 'linear-gradient(to bottom, transparent 0%, transparent 52%, rgba(255,255,255,0.82) 78%, #fff 100%)',
+            }}
+          />
+        </>
+      )}
+      <div className="relative z-10">
+        {renderToast()}
+        {renderLangModal()}
 
       {/* ─── TEPADAGI HEADER ─── */}
       <div className="px-4 sm:px-5 pt-8 sm:pt-10 pb-3 sm:pb-4 flex items-center justify-between">
         <div className="w-9 sm:w-10" />
-        <h1 className="text-lg sm:text-xl font-bold text-[#0F172A] tracking-wide">{t('Profil')}</h1>
+        <h1 className={`text-lg sm:text-xl font-bold tracking-wide ${selectedBackground?.textTone === 'light' ? 'text-white' : 'text-[#0F172A]'}`}>{t('Profil')}</h1>
         {/* Menyu / Sozlamalar ikonkasi */}
         <button
           type="button"
@@ -1200,9 +1612,13 @@ export default function ProfilePage({
 
           {/* Avatar */}
           <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full border-2 border-[#E8B84B] bg-[#FFFBEB] flex items-center justify-center overflow-hidden shadow-md shrink-0 select-none">
-            <span className="text-xl sm:text-2xl font-black text-[#D97706] tracking-wider uppercase">
-              {profileForm.firstName ? profileForm.firstName[0] : 'T'}
-            </span>
+            {avatarUrl ? (
+              <img src={avatarUrl} alt={t('Profil rasmi')} className="h-full w-full object-cover" />
+            ) : (
+              <span className="text-xl sm:text-2xl font-black text-[#D97706] tracking-wider uppercase">
+                {profileForm.firstName ? profileForm.firstName[0] : 'T'}
+              </span>
+            )}
           </div>
 
           {/* O'ng tarafdagi tugmalar */}
@@ -1227,8 +1643,8 @@ export default function ProfilePage({
         {/* Ism Familiya va ID */}
         <div className="mt-3 sm:mt-4">
           <div className="flex items-center gap-2">
-            <h2 className="text-xl sm:text-2xl font-black text-[#0F172A] tracking-tight truncate">
-              {profileForm.firstName} {profileForm.lastName}
+            <h2 className={`text-xl sm:text-2xl font-black tracking-tight truncate ${selectedBackground?.textTone === 'light' ? 'text-white' : 'text-[#0F172A]'}`}>
+              {profileForm.firstName}
             </h2>
             <button
               type="button"
@@ -1240,7 +1656,7 @@ export default function ProfilePage({
             </button>
           </div>
 
-          <p className="text-[10px] sm:text-xs text-[#64748B] font-semibold mt-0.5 sm:mt-1">
+          <p className={`text-[10px] sm:text-xs font-semibold mt-0.5 sm:mt-1 ${selectedBackground?.textTone === 'light' ? 'text-white/90' : 'text-[#0F172A]'}`}>
             ID: {profileForm.userId} &nbsp;|&nbsp; @{profileForm.username}
           </p>
         </div>
@@ -1281,19 +1697,7 @@ export default function ProfilePage({
 
       {/* ─── STATISTIKA KARTALARI ─── */}
       <div className="px-4 sm:px-5 grid grid-cols-2 gap-2 sm:gap-3 mb-4">
-
-        {/* 1. XP / Bilig hisobi */}
-        <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl sm:rounded-2xl p-3 sm:p-4 flex flex-col justify-between shadow-sm">
-          <span className="text-[9px] sm:text-[11px] font-semibold text-[#64748B]">{t('Bilim hisobi / XP')}</span>
-          <div className="flex items-center gap-1.5 sm:gap-2 mt-1.5 sm:mt-2">
-            <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-[#FEF3C7] text-[#D97706] text-[9px] sm:text-xs font-black flex items-center justify-center">
-              🪙
-            </span>
-            <span className="text-base sm:text-lg font-black text-[#0F172A]">340 XP</span>
-          </div>
-        </div>
-
-        {/* 2. Umumiy mutolaa */}
+        {/* Umumiy mutolaa */}
         <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl sm:rounded-2xl p-3 sm:p-4 flex flex-col justify-between shadow-sm">
           <span className="text-[9px] sm:text-[11px] font-semibold text-[#64748B]">{t('Umumiy mutolaa')}</span>
           <div className="flex items-center gap-1.5 sm:gap-2 mt-1.5 sm:mt-2">
@@ -1302,19 +1706,7 @@ export default function ProfilePage({
           </div>
         </div>
 
-        {/* 3. Marra reytingi */}
-        <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl sm:rounded-2xl p-3 sm:p-4 flex flex-col justify-between shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-[9px] sm:text-[11px] font-semibold text-[#64748B]">{t('Marra reytingi')}</span>
-            <ChevronRight className="w-3.5 h-3.5 sm:w-3.5 text-[#94A3B8]" />
-          </div>
-          <div className="flex items-center gap-1.5 sm:gap-2 mt-1.5 sm:mt-2">
-            <Trophy className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#D97706]" />
-            <span className="text-base sm:text-lg font-black text-[#0F172A]">#15</span>
-          </div>
-        </div>
-
-        {/* 4. Oxirgi 7 kun */}
+        {/* Oxirgi 7 kun */}
         <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl sm:rounded-2xl p-3 sm:p-4 flex flex-col justify-between shadow-sm">
           <div className="flex items-center justify-between">
             <span className="text-[9px] sm:text-[11px] font-semibold text-[#64748B]">{t('Oxirgi 7 kun')}</span>
@@ -1327,7 +1719,7 @@ export default function ProfilePage({
         </div>
 
       </div>
-
+      </div>
     </div>
   );
 }

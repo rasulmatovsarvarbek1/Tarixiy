@@ -10,6 +10,8 @@ import {
   BookOpen
 } from 'lucide-react';
 import { giftsData } from '../data/giftsData';
+import { profileBackgrounds } from '../data/profileBackgrounds';
+import { purchaseProfileBackground } from '../lib/profileBackgrounds';
 import '../styles/giftAnimations.css';
 import { useLanguage } from '../lib/language';
 
@@ -34,13 +36,19 @@ export default function ShopPage({
   onBack,
   onNavigateToLessons,
   onNavigateToReferral,
-  onUpdateCoins
+  onUpdateCoins,
+  onBackgroundPurchased,
+  profileBackgroundState = { ownedIds: [], loading: false, error: '' },
 }) {
   const { t } = useLanguage();
+  const [activeCategory, setActiveCategory] = useState('gifts');
   const [selectedGift, setSelectedGift] = useState(null);
   const [purchaseStatus, setPurchaseStatus] = useState(null);
   const [tappedId, setTappedId] = useState(null);
   const [purchasedId, setPurchasedId] = useState(null);
+  const [selectedBackground, setSelectedBackground] = useState(null);
+  const [backgroundPurchaseStatus, setBackgroundPurchaseStatus] = useState(null);
+  const [backgroundPurchaseBusy, setBackgroundPurchaseBusy] = useState(false);
 
   const getInitials = (name = '') => {
     return name
@@ -81,6 +89,40 @@ export default function ShopPage({
     setPurchaseStatus(null);
   };
 
+  const handleBackgroundTap = (background) => {
+    setSelectedBackground(background);
+    setBackgroundPurchaseStatus(null);
+  };
+
+  const handleCloseBackgroundModal = () => {
+    setSelectedBackground(null);
+    setBackgroundPurchaseStatus(null);
+  };
+
+  const isBackgroundNotEnough = selectedBackground
+    ? userCoins < selectedBackground.price
+    : false;
+
+  const handleBuyBackground = async (background) => {
+    if (!background || backgroundPurchaseBusy) return;
+    setBackgroundPurchaseBusy(true);
+    setBackgroundPurchaseStatus(null);
+    try {
+      const state = await purchaseProfileBackground(background.id);
+      onBackgroundPurchased?.(state);
+      setBackgroundPurchaseStatus('success');
+      setTimeout(() => {
+        setSelectedBackground(null);
+        setBackgroundPurchaseStatus(null);
+      }, 1800);
+    } catch (error) {
+      console.error('Profil fonini sotib olib bo‘lmadi:', error);
+      setBackgroundPurchaseStatus(error?.message || 'Profil fonini sotib olib bo‘lmadi');
+    } finally {
+      setBackgroundPurchaseBusy(false);
+    }
+  };
+
   // Har bir rasm uchun qaysi animatsiya class ishlatilishini aniqlash
   const getImgClass = (gift) => {
     if (purchasedId === gift.id) return 'anim-purchased';
@@ -119,6 +161,93 @@ export default function ShopPage({
       {/* Header uchun bo'sh joy (spacer) */}
       <div className="h-[96px] w-full flex-shrink-0" />
 
+      <div className="grid grid-cols-2 gap-2 px-4 pt-3">
+        {[
+          { id: 'backgrounds', label: t('Orqa fon') },
+          { id: 'gifts', label: t('Hadyalar') },
+        ].map((category) => (
+          <button
+            type="button"
+            key={category.id}
+            onClick={() => {
+              setActiveCategory(category.id);
+              setSelectedGift(null);
+              setPurchaseStatus(null);
+            }}
+            aria-pressed={activeCategory === category.id}
+            className={`rounded-xl border px-3 py-2.5 text-sm font-bold transition active:scale-[0.98] ${
+              activeCategory === category.id
+                ? 'border-[#E8B84B] bg-[#FEF3C7] text-[#92400E]'
+                : 'border-[#E2E8F0] bg-white text-[#475569]'
+            }`}
+          >
+            {category.label}
+          </button>
+        ))}
+      </div>
+
+      {activeCategory === 'backgrounds' && (
+        <section className="px-4 pt-4">
+          <div className="mb-3 flex items-center justify-between">
+            <div>
+              <h1 className="text-2xl font-black tracking-tight text-[#0F172A]">{t('Orqa fon')}</h1>
+              <p className="mt-0.5 text-xs text-[#64748B]">{t('Profil uchun fon tanlang')}</p>
+            </div>
+            <span className="rounded-full border border-[#E2E8F0] bg-[#F1F5F9] px-2.5 py-1 text-xs font-bold text-[#64748B]">
+              {profileBackgrounds.filter((background) => background.id >= 10).length} {t('ta')}
+            </span>
+          </div>
+          {profileBackgroundState.error && (
+            <p role="alert" className="mb-3 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+              {profileBackgroundState.error}
+            </p>
+          )}
+          {profileBackgroundState.loading && (
+            <p role="status" className="mb-3 text-xs text-[#64748B]">{t('Fonlar yuklanmoqda...')}</p>
+          )}
+          <div className="grid grid-cols-2 gap-3.5">
+            {profileBackgrounds.filter((background) => background.id >= 10).map((background) => {
+              return (
+                <article
+                  key={background.id}
+                  onClick={() => handleBackgroundTap(background)}
+                  className="group relative flex cursor-pointer flex-col justify-between rounded-3xl border-2 border-[#F1F5F9] bg-white p-3 shadow-[0_4px_16px_rgba(0,0,0,0.03)] transition-all duration-200 hover:border-[#CBD5E1] hover:shadow-md active:scale-[0.98]"
+                >
+                  <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-2xl border border-[#E2E8F0] bg-gradient-to-b from-[#F8FAFC] to-[#F1F5F9] p-3">
+                    <img
+                      src={background.src}
+                      alt={t(background.title)}
+                      className="h-full w-full object-cover drop-shadow-md"
+                      loading="lazy"
+                    />
+                    <div className="absolute bottom-2 right-2 flex h-7 w-7 items-center justify-center rounded-xl border border-[#E2E8F0] bg-white/90 text-[#1E293B] shadow-sm transition-colors group-hover:bg-[#0F172A] group-hover:text-white">
+                      <ArrowUpRight className="h-4 w-4" />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-center pt-2.5">
+                    {profileBackgroundState.ownedIds.includes(background.id) ? (
+                      <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1">
+                        <Check className="h-4 w-4 text-emerald-600" />
+                        <span className="text-xs font-black text-emerald-700">{t('Olingan')}</span>
+                      </div>
+                    ) : (
+                      <div className="inline-flex items-center gap-1.5 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-3 py-1">
+                        <GoldCoin size={16} />
+                        <span className="text-xs font-black text-[#92400E]">
+                          {background.price.toLocaleString()}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {activeCategory === 'gifts' && (
+        <>
       {/* ── SARLAVHA ── */}
       <div className="px-4 pt-4 pb-2 flex items-center justify-between">
         <div>
@@ -260,6 +389,109 @@ export default function ShopPage({
                   <span className="flex items-center gap-1 bg-white/20 px-2.5 py-0.5 rounded-full text-sm font-black">
                     <GoldCoin size={16} className="shadow-[inset_0_2px_3px_rgba(255,255,255,0.8)]" />
                     {selectedGift.price.toLocaleString()}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+        </>
+      )}
+      {selectedBackground && typeof document !== 'undefined' && createPortal(
+        <div className="pointer-events-none fixed inset-0 z-[9999] flex items-end justify-center">
+          <div
+            onClick={handleCloseBackgroundModal}
+            className="pointer-events-auto fixed inset-0 bg-black/30 backdrop-blur-[2px]"
+          />
+          <div
+            onClick={(event) => event.stopPropagation()}
+            className="pointer-events-auto relative z-10 flex w-full max-w-[430px] flex-col items-center rounded-t-[32px] border-t border-[#E2E8F0] bg-white p-5 pb-8 text-[#1E293B] shadow-[0_-12px_40px_rgba(0,0,0,0.2)]"
+            style={{ maxHeight: '75vh', animation: 'gift-sheet-up 0.28s cubic-bezier(0.22,1,0.36,1) both' }}
+          >
+            <div className="relative mb-3 flex w-full items-center justify-between">
+              <div className="mx-auto h-1 w-10 rounded-full bg-[#CBD5E1]" />
+              <button
+                type="button"
+                onClick={handleCloseBackgroundModal}
+                className="absolute right-0 top-0 flex h-7 w-7 items-center justify-center rounded-full bg-[#F1F5F9] text-[#64748B] hover:bg-[#E2E8F0] hover:text-[#0F172A]"
+                aria-label={t('Yopish')}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="my-2 w-full overflow-hidden rounded-2xl border border-[#E2E8F0]">
+              <img
+                src={selectedBackground.src}
+                alt={t(selectedBackground.title)}
+                className="h-28 w-full object-cover"
+              />
+            </div>
+            <p className="mt-1 text-xs font-medium text-[#64748B]">
+              {t('Bu fonni sahifangizda namoyish qiling')}
+            </p>
+
+            {backgroundPurchaseStatus === 'success' && (
+              <div className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-bold text-emerald-800">
+                <Check className="h-4 w-4 text-emerald-600" />
+                <span>{t('Fon muvaffaqiyatli sotib olindi!')}</span>
+              </div>
+            )}
+            {backgroundPurchaseStatus && backgroundPurchaseStatus !== 'success' && (
+              !isBackgroundNotEnough && (
+                <div className="mt-3 flex w-full items-start gap-2 rounded-2xl border border-amber-200/90 bg-amber-50 p-3 text-amber-900">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <span className="text-xs font-semibold">{t(backgroundPurchaseStatus)}</span>
+                </div>
+              )
+            )}
+            {isBackgroundNotEnough && !profileBackgroundState.ownedIds.includes(selectedBackground.id) && (
+              <div className="mt-3 flex w-full flex-col items-center gap-1 rounded-2xl border border-amber-200/90 bg-amber-50 p-3 text-center text-amber-900">
+                <div className="flex items-center gap-1.5 text-xs font-black text-amber-800">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+                  <span>{t('Tanga yetarli emas')}</span>
+                </div>
+                <p className="text-[11.5px] font-medium text-amber-700/90">
+                  {t('Tanga to‘plash uchun darslikni ko‘rishingiz mumkin')}
+                </p>
+              </div>
+            )}
+
+            <div className="mt-4 w-full">
+              {profileBackgroundState.ownedIds.includes(selectedBackground.id) ? (
+                <button
+                  type="button"
+                  disabled
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 py-4 text-base font-black text-emerald-700"
+                >
+                  <Check className="h-5 w-5" />
+                  {t('Olingan')}
+                </button>
+              ) : isBackgroundNotEnough ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleCloseBackgroundModal();
+                    onNavigateToLessons?.();
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#3B82F6] py-4 text-base font-black text-white shadow-lg transition hover:bg-[#2563EB] active:scale-[0.98]"
+                >
+                  <BookOpen className="h-5 w-5" />
+                  <span>{t('Darsni ko‘rish')}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleBuyBackground(selectedBackground)}
+                  disabled={backgroundPurchaseBusy || backgroundPurchaseStatus === 'success'}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#3B82F6] py-4 text-base font-black text-white shadow-lg transition hover:bg-[#2563EB] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <span>{t('Fon sotib olish:')}</span>
+                  <span className="flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-sm font-black">
+                    <GoldCoin size={16} />
+                    {selectedBackground.price.toLocaleString()}
                   </span>
                 </button>
               )}

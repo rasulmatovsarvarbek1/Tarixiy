@@ -1,4 +1,5 @@
 import React, { useCallback, useState, useEffect, useRef, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import RegisterWizard from './components/auth/RegisterWizard';
 import HomePage from './pages/HomePage';
 import RoadmapPage from './pages/RoadmapPage';
@@ -10,6 +11,12 @@ import { preloadAdminDataForSession } from './lib/lessons';
 import { LanguageProvider } from './lib/language';
 import Onboarding from './components/Onboarding';
 import { supabase } from './lib/supabase';
+import {
+  checkUsernameAvailability,
+  getUsernameFormatError,
+  normalizeUsername,
+  saveUsernameProfile,
+} from './lib/username';
 import { getTelegramDisplayName } from './lib/telegramDisplayName';
 import FaollikPage from './pages/FaollikPage';
 import { preloadFaollikForSession, subscribeToFaollik, getFaollikSnapshot } from './lib/faollik';
@@ -21,6 +28,7 @@ import {
   migrateLegacyHighlights,
   loadAll,
 } from './lib/highlights';
+import { loadProfileBackgroundState, saveProfileBackground } from './lib/profileBackgrounds';
 
 const PENDING_SELECTION_KEY = 'tarixiy:pending-selection';
 const ONBOARDING_SEEN_KEY = 'onboarding_seen';
@@ -76,12 +84,40 @@ function navigateToEntry() {
 }
 
 function userDataFromProfile(profile, user = null) {
+  const username = normalizeProfileUsername(
+    profile?.tahallus
+    || profile?.username
+    || profile?.tahallus_nomi
+    || user?.user_metadata?.tahallus
+    || user?.user_metadata?.username
+  );
+  const numericProfileId = [profile?.numeric_id, profile?.profile_id, profile?.raqamli_id]
+    .map((value) => String(value ?? '').match(/\d{4,}/)?.[0])
+    .find(Boolean);
+  const profileId = numericProfileId
+    || getStableProfileId(user?.id);
+
   return {
     fullName: getTelegramDisplayName(profile, user),
     phone: '',
     gradeLevel: profile?.sinf || 9,
     track: profile?.yonalish === 'dtm' ? 'national_certificate' : 'full_history',
+    avatarUrl: user?.user_metadata?.avatar_url || '',
+    username,
+    profileId,
   };
+}
+
+function normalizeProfileUsername(value) {
+  return String(value || '').trim().replace(/^@+/, '').toLowerCase();
+}
+
+function getStableProfileId(authUserId = '') {
+  let hash = 0;
+  for (let index = 0; index < authUserId.length; index += 1) {
+    hash = ((hash * 31) + authUserId.charCodeAt(index)) >>> 0;
+  }
+  return String(1000000 + (hash % 9000000));
 }
 
 async function loadUserProfile(user) {
@@ -91,7 +127,7 @@ async function loadUserProfile(user) {
 
   const { data: profile, error } = await supabase
     .from('profillar')
-    .select('sinf, yonalish, ism')
+    .select('*')
     .eq('user_id', user.id)
     .maybeSingle();
   if (error) throw error;
@@ -621,10 +657,157 @@ function MainApp({ userData: initialUserData, onLogout }) {
   const currentCoins = faollikSnapshot.holat?.tanga !== undefined ? Number(faollikSnapshot.holat.tanga) : userCoins;
   const [userData, setUserData] = useState(initialUserData);
   const [appTheme, setAppTheme] = useState(getInitialAppTheme);
+  const [profileBackgroundState, setProfileBackgroundState] = useState({
+    selectedId: null,
+    ownedIds: [],
+    loading: true,
+    error: '',
+  });
+  const [isUsernameSheetOpen, setIsUsernameSheetOpen] = useState(!initialUserData?.username);
+  const [setupName, setSetupName] = useState(
+    initialUserData?.fullName ? String(initialUserData.fullName).split(' ')[0] : '',
+  );
+  const [setupUsername, setSetupUsername] = useState('');
+  const [usernameStatus, setUsernameStatus] = useState('idle');
+  const [usernameStatusText, setUsernameStatusText] = useState('');
+  const [usernameSaveError, setUsernameSaveError] = useState('');
+  const [isSavingUsername, setIsSavingUsername] = useState(false);
+  const usernameCheckRef = useRef(0);
+
+  useEffect(() => {
+    if (!userData?.username) {
+      setIsUsernameSheetOpen(true);
+    }
+  }, [userData?.username]);
+
+  useEffect(() => {
+    if (!isUsernameSheetOpen) return undefined;
+    const normalized = normalizeUsername(setupUsername);
+    const requestId = ++usernameCheckRef.current;
+
+    if (!normalized) {
+      setUsernameStatus('idle');
+      setUsernameStatusText('');
+      return undefined;
+    }
+
+    const formatError = getUsernameFormatError(normalized);
+    if (formatError) {
+      setUsernameStatus('invalid');
+      setUsernameStatusText(formatError === 'Bu nom avtomatik beriladi'
+        ? 'Noto‘g‘ri format'
+        : 'Noto‘g‘ri format');
+      return undefined;
+    }
+
+    setUsernameStatus('checking');
+    setUsernameStatusText('Tekshirilmoqda...');
+    const timeoutId = window.setTimeout(async () => {
+      try {
+        const isAvailable = await checkUsernameAvailability(normalized);
+        if (requestId !== usernameCheckRef.current) return;
+        setUsernameStatus(isAvailable ? 'available' : 'taken');
+        setUsernameStatusText(isAvailable ? 'Bo‘sh ✓' : 'Band');
+      } catch (error) {
+        if (requestId !== usernameCheckRef.current) return;
+        setUsernameStatus('error');
+        setUsernameStatusText(error?.message || 'Tahallusni tekshirib bo‘lmadi');
+      }
+    }, 400);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [setupUsername, isUsernameSheetOpen]);
+
+  const handleSaveInitialUsername = async () => {
+    const name = setupName.trim();
+    if (!name) {
+      setUsernameSaveError('Ismingizni kiriting');
+      return;
+    }
+
+    let normalized = normalizeUsername(setupUsername);
+    if (!normalized) {
+      normalized = `user${userData.profileId}`;
+    } else if (getUsernameFormatError(normalized)) {
+      setUsernameStatus('invalid');
+      setUsernameStatusText('Noto‘g‘ri format');
+      return;
+    }
+
+    setIsSavingUsername(true);
+    setUsernameSaveError('');
+    try {
+      const savedProfile = await saveUsernameProfile(name, normalized);
+      const savedUsername = normalizeUsername(
+        savedProfile?.tahallus
+        || savedProfile?.username
+        || normalized,
+      );
+      setUserData((current) => ({
+        ...current,
+        fullName: savedProfile?.ism
+          || savedProfile?.full_name
+          || name,
+        username: savedUsername,
+      }));
+      setIsUsernameSheetOpen(false);
+    } catch (error) {
+      const message = String(error?.message || '');
+      setUsernameSaveError(
+        /band|occupied|taken|exists/i.test(message)
+          ? 'Bu tahallus band'
+          : message || 'Profilni saqlab bo‘lmadi',
+      );
+    } finally {
+      setIsSavingUsername(false);
+    }
+  };
 
   useEffect(() => {
     void preloadFaollikForSession();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    loadProfileBackgroundState()
+      .then((state) => {
+        if (active) setProfileBackgroundState({ ...state, loading: false, error: '' });
+      })
+      .catch((error) => {
+        console.error('Profil fonlari yuklanmadi:', error);
+        if (active) {
+          setProfileBackgroundState({
+            selectedId: null,
+            ownedIds: [],
+            loading: false,
+            error: error.message,
+          });
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleApplyProfileBackground = async (backgroundId) => {
+    await saveProfileBackground(backgroundId);
+    setProfileBackgroundState((current) => ({
+      ...current,
+      selectedId: backgroundId,
+      error: '',
+    }));
+  };
+
+  const handleBackgroundPurchased = (state) => {
+    if (!state) return;
+    setProfileBackgroundState((current) => ({
+      ...current,
+      selectedId: state.selectedId ?? current.selectedId,
+      ownedIds: Array.isArray(state.ownedIds) ? state.ownedIds : current.ownedIds,
+      error: '',
+    }));
+  };
 
   useEffect(() => {
     const handlePopState = () => {
@@ -769,6 +952,8 @@ function MainApp({ userData: initialUserData, onLogout }) {
                   setActiveSubPage={setHomeSubPage}
                   userCoins={currentCoins}
                   setUserCoins={setUserCoins}
+                  profileBackgroundState={profileBackgroundState}
+                  onBackgroundPurchased={handleBackgroundPurchased}
                   onNavigateActivity={navigateActivity}
                   onNavigateQuiz={navigateQuiz}
                   onNavigatePremium={() => {
@@ -807,6 +992,8 @@ function MainApp({ userData: initialUserData, onLogout }) {
                 <ProfilePage
                   userData={userData}
                   onUpdateUserData={setUserData}
+                  profileBackgroundState={profileBackgroundState}
+                  onApplyProfileBackground={handleApplyProfileBackground}
                   currentPage={profileSubPage}
                   setCurrentPage={setProfileSubPage}
                   appTheme={appTheme}
@@ -831,6 +1018,80 @@ function MainApp({ userData: initialUserData, onLogout }) {
               <BottomNav activeTab={activeTab} onTabChange={handleTabChange} />
             )}
         </>
+        {isUsernameSheetOpen && createPortal(
+          <div className="pointer-events-none fixed inset-0 z-[10000] flex items-end justify-center">
+            <div className="pointer-events-auto fixed inset-0 bg-black/30 backdrop-blur-[2px]" />
+            <div
+              className="pointer-events-auto relative z-10 w-full max-w-[430px] rounded-t-[32px] border-t border-[#E2E8F0] bg-white px-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-3 shadow-[0_-12px_40px_rgba(0,0,0,0.2)]"
+              style={{ maxHeight: '85dvh', animation: 'gift-sheet-up 0.28s cubic-bezier(0.22,1,0.36,1) both' }}
+            >
+              <div className="mx-auto h-1 w-10 rounded-full bg-[#CBD5E1]" />
+              <h2 className="mt-4 text-xl font-black text-[#0F172A]">Profili to‘ldiring</h2>
+              <p className="mt-1 text-xs text-[#64748B]">Ismingiz va takrorlanmas tahallusni kiriting</p>
+
+              <div className="mt-4 space-y-3 overflow-y-auto" style={{ maxHeight: 'calc(85dvh - 180px)' }}>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#64748B]">Ismingiz</label>
+                  <input
+                    type="text"
+                    value={setupName}
+                    onChange={(event) => setSetupName(event.target.value)}
+                    placeholder="Ismingiz"
+                    autoComplete="name"
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 text-sm text-[#0F172A] outline-none transition focus:border-[#E8B84B]"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#64748B]">Tahallus <span className="text-[#94A3B8]">(ixtiyoriy)</span></label>
+                  <div className="relative">
+                    <span className="absolute left-4 top-1/2 -translate-y-1/2 text-sm font-bold text-[#64748B]">@</span>
+                    <input
+                      type="text"
+                      value={setupUsername}
+                      onChange={(event) => setSetupUsername(normalizeUsername(event.target.value))}
+                      placeholder={`user${userData.profileId}`}
+                      autoComplete="username"
+                      maxLength={20}
+                      className="w-full rounded-xl border border-[#E2E8F0] bg-white py-3 pl-8 pr-4 text-sm text-[#0F172A] outline-none transition focus:border-[#E8B84B]"
+                    />
+                  </div>
+                  {usernameStatusText && (
+                    <p
+                      role="status"
+                      className={`mt-1.5 text-xs font-bold ${
+                        usernameStatus === 'available'
+                          ? 'text-emerald-600'
+                          : usernameStatus === 'taken' || usernameStatus === 'invalid' || usernameStatus === 'error'
+                            ? 'text-red-600'
+                            : 'text-[#64748B]'
+                      }`}
+                    >
+                      {usernameStatusText}
+                    </p>
+                  )}
+                  {usernameSaveError && (
+                    <p role="alert" className="mt-1.5 text-xs font-bold text-red-600">{usernameSaveError}</p>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleSaveInitialUsername}
+                disabled={
+                  !setupName.trim()
+                  || isSavingUsername
+                  || ['checking', 'taken', 'invalid', 'error'].includes(usernameStatus)
+                }
+                className="mt-4 flex h-14 w-full items-center justify-center rounded-2xl bg-[#E8B84B] text-base font-black text-[#0C0F18] shadow-lg shadow-[#E8B84B]/20 transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isSavingUsername ? 'Saqlanmoqda...' : 'Davom etish'}
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
       </div>
     </div>
   );

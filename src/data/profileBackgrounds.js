@@ -1,0 +1,18 @@
+export const profileBackgrounds = [
+  { id: 1, title: 'Oq bulutlar', src: '/profile-image/1.jpeg', textTone: 'dark', price: null },
+  { id: 3, title: 'Moviy osmon', src: '/profile-image/3.jpeg', textTone: 'dark', price: null },
+  { id: 4, title: 'Sakura shoxlari', src: '/profile-image/4.jpeg', textTone: 'dark', price: null },
+  { id: 5, title: 'Tog‘lar ostida quyosh', src: '/profile-image/5.jpeg', textTone: 'dark', price: null },
+  { id: 6, title: 'Dengiz torii', src: '/profile-image/6.jpg', textTone: 'dark', price: null },
+  { id: 7, title: 'Shimoliy yog‘du', src: '/profile-image/7.jpeg', textTone: 'light', price: null },
+  { id: 8, title: 'Pushti quyosh', src: '/profile-image/8.jpg', textTone: 'dark', price: null },
+  { id: 10, title: 'Yulduzli tog‘lar', src: '/profile-image/10.jpeg', textTone: 'light', price: 500 },
+  { id: 11, title: 'Yarim oy osmoni', src: '/profile-image/11.jpeg', textTone: 'light', price: 500 },
+  { id: 12, title: 'Eski xarita', src: '/profile-image/12.jpeg', textTone: 'dark', price: 500 },
+  { id: 13, title: 'Oyli dengiz', src: '/profile-image/13.jpeg', textTone: 'light', price: 500 },
+  { id: 14, title: 'Qutb yog‘dusi', src: '/profile-image/14.jpeg', textTone: 'dark', price: 800 },
+  { id: 15, title: 'Qora tuynuk', src: '/profile-image/15.jpg', textTone: 'light', price: 800 },
+  { id: 16, title: 'Moviy okean', src: '/profile-image/16.jpg', textTone: 'light', price: 1000 },
+  { id: 17, title: 'Afsonaviy jang', src: '/profile-image/17.jpg', textTone: 'light', price: 1000 },
+  { id: 18, title: 'Sirli qal’a', src: '/profile-image/18.jpg', textTone: 'dark', price: 1000 },
+];
