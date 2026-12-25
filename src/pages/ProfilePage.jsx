@@ -43,7 +43,7 @@ import {
 export default function ProfilePage({
   userData,
   onUpdateUserData,
-  profileBackgroundState = { selectedId: null, ownedIds: [], loading: false, error: '' },
+  profileBackgroundState = { selectedId: null, loading: false, error: '' },
   onApplyProfileBackground,
   onLogout,
   currentPage: externalCurrentPage,
@@ -62,12 +62,13 @@ export default function ProfilePage({
   const [editProfileSource, setEditProfileSource] = useState('main'); // 'main' | 'settings_menu'
   const [emptyPageTitle, setEmptyPageTitle] = useState('');
   const [logoutError, setLogoutError] = useState('');
-  const [pendingBackgroundId, setPendingBackgroundId] = useState(null);
+  const [pendingBackgroundId, setPendingBackgroundId] = useState(undefined);
   const [isApplyingBackground, setIsApplyingBackground] = useState(false);
   const [backgroundError, setBackgroundError] = useState('');
   const [isBackgroundSheetOpen, setIsBackgroundSheetOpen] = useState(false);
   const [isAvatarSheetOpen, setIsAvatarSheetOpen] = useState(false);
-  const [avatarUrl, setAvatarUrl] = useState(userData?.avatarUrl || '');
+  const [isSavingAvatar, setIsSavingAvatar] = useState(false);
+  const avatarUrl = userData?.avatarUrl || '';
   const cameraInputRef = useRef(null);
   const galleryInputRef = useRef(null);
 
@@ -77,7 +78,7 @@ export default function ProfilePage({
       setEditProfileSource(source);
     }
     if (currentPage === 'edit_profile' && page !== 'edit_profile') {
-      setPendingBackgroundId(null);
+      setPendingBackgroundId(undefined);
     }
     setCurrentPage(page);
   };
@@ -97,6 +98,15 @@ export default function ProfilePage({
     gender: 'Erkak',
     phone: userData?.phone || '+998 90 771-02-91',
   });
+  useEffect(() => {
+    setProfileForm((current) => ({
+      ...current,
+      firstName: userData?.fullName?.trim().split(/\s+/)[0] || current.firstName,
+      username: userData?.username || '',
+      phone: userData?.phone || current.phone,
+    }));
+  }, [userData?.fullName, userData?.username, userData?.phone]);
+
   const profileId = userData?.profileId == null ? '' : String(userData.profileId);
   const [editUsernameStatus, setEditUsernameStatus] = useState('idle');
   const [editUsernameStatusText, setEditUsernameStatusText] = useState('');
@@ -113,20 +123,17 @@ export default function ProfilePage({
   const [giftReceiver, setGiftReceiver] = useState('');
   const [giftType, setGiftType] = useState('month'); // 'month' | 'year'
   const [giftPayment, setGiftPayment] = useState('payme');
-  const activeBackgroundId = pendingBackgroundId
-    ?? profileBackgroundState.selectedId
-    ?? 8;
+  const activeBackgroundId = pendingBackgroundId === undefined
+    ? profileBackgroundState.selectedId
+    : pendingBackgroundId;
   const selectedBackground = profileBackgrounds.find(
     (background) => background.id === profileBackgroundState.selectedId,
   );
-  const availableEditBackgrounds = profileBackgrounds.filter(
-    (background) => background.id < 10 || profileBackgroundState.ownedIds.includes(background.id),
-  );
+  const availableEditBackgrounds = profileBackgrounds.filter((background) => background.id < 10);
   const pendingBackground = profileBackgrounds.find(
     (background) => background.id === activeBackgroundId,
   );
-  const editHeroBackground = pendingBackground
-    || profileBackgrounds.find((background) => background.id === 8);
+  const editHeroBackground = pendingBackground;
 
   const languages = [
     { code: 'uz', name: "O'zbekcha", flag: '🇺🇿' },
@@ -252,12 +259,13 @@ export default function ProfilePage({
   };
 
   const handleApplyBackground = async () => {
-    if (!activeBackgroundId || !onApplyProfileBackground) return;
+    if (activeBackgroundId === undefined || !onApplyProfileBackground) return;
     setIsApplyingBackground(true);
     setBackgroundError('');
     try {
       await onApplyProfileBackground(activeBackgroundId);
       showToast(t('Profil foni saqlandi'));
+      setIsBackgroundSheetOpen(false);
     } catch (error) {
       console.error('Profil fonini saqlab bo‘lmadi:', error);
       setBackgroundError(error.message || t('Profil fonini saqlab bo‘lmadi'));
@@ -278,26 +286,60 @@ export default function ProfilePage({
       const image = new window.Image();
       image.onerror = () => reject(new Error('Rasmni ochib bo‘lmadi'));
       image.onload = () => {
-        const size = 400;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const context = canvas.getContext('2d');
-        if (!context) {
-          reject(new Error('Rasmni qayta ishlab bo‘lmadi'));
-          return;
-        }
+        try {
+          if (!image.width || !image.height) {
+            throw new Error('Rasm o‘lchamini aniqlab bo‘lmadi.');
+          }
+          const canvas = document.createElement('canvas');
+          const qualities = [0.82, 0.72, 0.62, 0.52, 0.42, 0.32, 0.22];
+          const sizes = [256, 224, 192, 160, 128, 96];
 
-        const scale = Math.max(size / image.width, size / image.height);
-        const width = image.width * scale;
-        const height = image.height * scale;
-        context.drawImage(image, (size - width) / 2, (size - height) / 2, width, height);
-        resolve(canvas.toDataURL('image/jpeg', 0.86));
+          for (const size of sizes) {
+            canvas.width = size;
+            canvas.height = size;
+            const context = canvas.getContext('2d');
+            if (!context) throw new Error('Rasmni qayta ishlab bo‘lmadi');
+
+            const scale = Math.max(size / image.width, size / image.height);
+            const width = image.width * scale;
+            const height = image.height * scale;
+            context.drawImage(image, (size - width) / 2, (size - height) / 2, width, height);
+
+            for (const quality of qualities) {
+              let resized = canvas.toDataURL('image/webp', quality);
+              if (!resized.startsWith('data:image/webp;')) {
+                resized = canvas.toDataURL('image/jpeg', quality);
+              }
+              if (resized.length <= 60000) {
+                resolve(resized);
+                return;
+              }
+            }
+          }
+
+          throw new Error('Rasmni 60 000 belgidan kichik qilib siqib bo‘lmadi.');
+        } catch (error) {
+          reject(error);
+        }
       };
       image.src = String(reader.result);
     };
     reader.readAsDataURL(file);
   });
+
+  const persistAvatar = async (value) => {
+    if (!supabase) throw new Error('Profil rasmini saqlash uchun Supabase ulanishi kerak.');
+    setIsSavingAvatar(true);
+    try {
+      const { error } = await supabase.rpc('avatar_saqlash', { p_avatar: value });
+      if (error) throw error;
+      onUpdateUserData?.({ ...userData, avatarUrl: value || '' });
+      setIsAvatarSheetOpen(false);
+      showToast(value ? t('Profil rasmi saqlandi') : t('Profil rasmi olib tashlandi'));
+    } finally {
+      setIsSavingAvatar(false);
+    }
+  };
 
   const handleAvatarFile = async (event) => {
     const file = event.target.files?.[0];
@@ -306,27 +348,19 @@ export default function ProfilePage({
 
     try {
       const resizedAvatar = await resizeAvatarImage(file);
-      setAvatarUrl(resizedAvatar);
-      setIsAvatarSheetOpen(false);
-      onUpdateUserData?.({
-        ...userData,
-        avatarUrl: resizedAvatar,
-      });
-      if (supabase) {
-        const { data, error } = await supabase.auth.getUser();
-        if (!error && data?.user) {
-          await supabase.auth.updateUser({
-            data: {
-              ...data.user.user_metadata,
-              avatar_url: resizedAvatar,
-            },
-          });
-        }
-      }
-      showToast(t('Profil rasmi saqlandi'));
+      await persistAvatar(resizedAvatar);
     } catch (error) {
       console.error('Profil rasmini yuklab bo‘lmadi:', error);
       showToast(error?.message || t('Rasmni yuklab bo‘lmadi'));
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    try {
+      await persistAvatar(null);
+    } catch (error) {
+      console.error('Profil rasmini olib tashlab bo‘lmadi:', error);
+      showToast(error?.message || t('Profil rasmini olib tashlab bo‘lmadi'));
     }
   };
 
@@ -882,7 +916,8 @@ export default function ProfilePage({
                 <button
                   type="button"
                   onClick={() => cameraInputRef.current?.click()}
-                  className="flex min-h-24 flex-col items-center justify-center gap-2 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] text-sm font-bold text-[#1E293B] active:scale-[0.98]"
+                  disabled={isSavingAvatar}
+                  className="flex min-h-24 flex-col items-center justify-center gap-2 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] text-sm font-bold text-[#1E293B] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#E0F2FE] text-[#0284C7]">
                     <Camera className="h-5 w-5" />
@@ -892,13 +927,24 @@ export default function ProfilePage({
                 <button
                   type="button"
                   onClick={() => galleryInputRef.current?.click()}
-                  className="flex min-h-24 flex-col items-center justify-center gap-2 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] text-sm font-bold text-[#1E293B] active:scale-[0.98]"
+                  disabled={isSavingAvatar}
+                  className="flex min-h-24 flex-col items-center justify-center gap-2 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] text-sm font-bold text-[#1E293B] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#FEF3C7] text-[#D97706]">
                     <ImageIcon className="h-5 w-5" />
                   </span>
                   {t('Galereya')}
                 </button>
+                {avatarUrl && (
+                  <button
+                    type="button"
+                    onClick={handleRemoveAvatar}
+                    disabled={isSavingAvatar}
+                    className="col-span-2 rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 text-sm font-semibold text-[#B91C1C] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isSavingAvatar ? t('Saqlanmoqda...') : t('Rasmni olib tashlash')}
+                  </button>
+                )}
               </div>
             </div>
           </div>,
@@ -935,6 +981,22 @@ export default function ProfilePage({
                 </p>
               )}
               <div className="grid max-h-[52vh] grid-cols-2 gap-3 overflow-y-auto pr-1">
+                <button
+                  type="button"
+                  onClick={() => setPendingBackgroundId(null)}
+                  aria-pressed={activeBackgroundId === null}
+                  aria-label={t('Standart fon')}
+                  className={`flex flex-col overflow-hidden rounded-2xl border-2 transition active:scale-[0.98] ${
+                    activeBackgroundId === null
+                      ? 'border-[#E8B84B] shadow-sm'
+                      : 'border-[#E2E8F0]'
+                  }`}
+                >
+                  <span className="flex aspect-[4/3] w-full items-center justify-center bg-[#F1F5F9] text-[#64748B]">
+                    <ImageIcon className="h-6 w-6" />
+                  </span>
+                  <span className="w-full py-2 text-xs font-semibold text-[#334155]">{t('Standart fon')}</span>
+                </button>
                 {availableEditBackgrounds.map((background) => (
                   <button
                     type="button"
@@ -959,11 +1021,8 @@ export default function ProfilePage({
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  void handleApplyBackground();
-                  setIsBackgroundSheetOpen(false);
-                }}
-                disabled={!activeBackgroundId || isApplyingBackground}
+                onClick={() => { void handleApplyBackground(); }}
+                disabled={profileBackgroundState.loading || activeBackgroundId === undefined || isApplyingBackground}
                 className="mt-4 w-full rounded-2xl bg-[#E8B84B] py-3.5 text-sm font-bold text-[#0C0F18] shadow-lg shadow-[#E8B84B]/20 transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {isApplyingBackground ? t('Saqlanmoqda...') : t('Qo‘llash')}

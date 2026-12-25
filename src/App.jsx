@@ -99,7 +99,7 @@ function userDataFromProfile(profile, user = null) {
     phone: '',
     gradeLevel: profile?.sinf || 9,
     track: profile?.yonalish === 'dtm' ? 'national_certificate' : 'full_history',
-    avatarUrl: user?.user_metadata?.avatar_url || '',
+    avatarUrl: profile?.avatar_url || '',
     username,
     profileId: profile?.raqam == null ? '' : String(profile.raqam),
   };
@@ -117,7 +117,7 @@ async function loadUserProfile(user) {
   return trackLoadStep('profiles', async () => {
     const { data: profile, error } = await supabase
       .from('profillar')
-      .select('raqam, tahallus, ism, sinf, yonalish')
+      .select('raqam, tahallus, ism, sinf, yonalish, avatar_url')
       .eq('user_id', user.id)
       .maybeSingle();
     if (error) throw error;
@@ -808,7 +808,6 @@ function MainApp({
   const [appTheme, setAppTheme] = useState(getInitialAppTheme);
   const [profileBackgroundState, setProfileBackgroundState] = useState({
     selectedId: null,
-    ownedIds: [],
     loading: true,
     error: '',
   });
@@ -822,6 +821,12 @@ function MainApp({
   const [usernameSaveError, setUsernameSaveError] = useState('');
   const [isSavingUsername, setIsSavingUsername] = useState(false);
   const usernameCheckRef = useRef(0);
+  useEffect(() => {
+    setUserData(initialUserData);
+    setSetupName(
+      initialUserData?.fullName ? String(initialUserData.fullName).split(' ')[0] : '',
+    );
+  }, [initialUserData]);
   const isUsernameSheetOpen = splashComplete
     && profileLoaded
     && profileExists
@@ -933,7 +938,6 @@ function MainApp({
         if (active) {
           setProfileBackgroundState({
             selectedId: null,
-            ownedIds: [],
             loading: false,
             error: error.message,
           });
@@ -950,16 +954,6 @@ function MainApp({
     setProfileBackgroundState((current) => ({
       ...current,
       selectedId: backgroundId,
-      error: '',
-    }));
-  };
-
-  const handleBackgroundPurchased = (state) => {
-    if (!state) return;
-    setProfileBackgroundState((current) => ({
-      ...current,
-      selectedId: state.selectedId ?? current.selectedId,
-      ownedIds: Array.isArray(state.ownedIds) ? state.ownedIds : current.ownedIds,
       error: '',
     }));
   };
@@ -1108,7 +1102,6 @@ function MainApp({
                   userCoins={currentCoins}
                   setUserCoins={setUserCoins}
                   profileBackgroundState={profileBackgroundState}
-                  onBackgroundPurchased={handleBackgroundPurchased}
                   onNavigateActivity={navigateActivity}
                   onNavigateQuiz={navigateQuiz}
                   onNavigatePremium={() => {

@@ -116,7 +116,6 @@ export default function HomePage({
   userCoins = 16,
   setUserCoins,
   profileBackgroundState,
-  onBackgroundPurchased,
   onNavigatePremium,
   onNavigateActivity,
   onNavigateQuiz,
@@ -731,7 +730,6 @@ export default function HomePage({
         userCoins={userCoins}
         onUpdateCoins={setUserCoins}
         profileBackgroundState={profileBackgroundState}
-        onBackgroundPurchased={onBackgroundPurchased}
         onBack={() => setActiveSubPage(null)}
         onNavigateToLessons={() => {
           setActiveSubPage(null);
