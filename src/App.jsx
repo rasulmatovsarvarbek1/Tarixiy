@@ -84,18 +84,7 @@ function navigateToEntry() {
 }
 
 function userDataFromProfile(profile, user = null) {
-  const username = normalizeProfileUsername(
-    profile?.tahallus
-    || profile?.username
-    || profile?.tahallus_nomi
-    || user?.user_metadata?.tahallus
-    || user?.user_metadata?.username
-  );
-  const numericProfileId = [profile?.numeric_id, profile?.profile_id, profile?.raqamli_id]
-    .map((value) => String(value ?? '').match(/\d{4,}/)?.[0])
-    .find(Boolean);
-  const profileId = numericProfileId
-    || getStableProfileId(user?.id);
+  const username = normalizeProfileUsername(profile?.tahallus);
 
   return {
     fullName: getTelegramDisplayName(profile, user),
@@ -104,20 +93,12 @@ function userDataFromProfile(profile, user = null) {
     track: profile?.yonalish === 'dtm' ? 'national_certificate' : 'full_history',
     avatarUrl: user?.user_metadata?.avatar_url || '',
     username,
-    profileId,
+    profileId: profile?.raqam == null ? '' : String(profile.raqam),
   };
 }
 
 function normalizeProfileUsername(value) {
   return String(value || '').trim().replace(/^@+/, '').toLowerCase();
-}
-
-function getStableProfileId(authUserId = '') {
-  let hash = 0;
-  for (let index = 0; index < authUserId.length; index += 1) {
-    hash = ((hash * 31) + authUserId.charCodeAt(index)) >>> 0;
-  }
-  return String(1000000 + (hash % 9000000));
 }
 
 async function loadUserProfile(user) {
@@ -127,7 +108,7 @@ async function loadUserProfile(user) {
 
   const { data: profile, error } = await supabase
     .from('profillar')
-    .select('*')
+    .select('raqam, tahallus, ism, sinf, yonalish')
     .eq('user_id', user.id)
     .maybeSingle();
   if (error) throw error;
@@ -725,10 +706,8 @@ function MainApp({ userData: initialUserData, onLogout }) {
       return;
     }
 
-    let normalized = normalizeUsername(setupUsername);
-    if (!normalized) {
-      normalized = `user${userData.profileId}`;
-    } else if (getUsernameFormatError(normalized)) {
+    const normalized = normalizeUsername(setupUsername);
+    if (normalized && getUsernameFormatError(normalized)) {
       setUsernameStatus('invalid');
       setUsernameStatusText('Noto‘g‘ri format');
       return;
@@ -738,11 +717,7 @@ function MainApp({ userData: initialUserData, onLogout }) {
     setUsernameSaveError('');
     try {
       const savedProfile = await saveUsernameProfile(name, normalized);
-      const savedUsername = normalizeUsername(
-        savedProfile?.tahallus
-        || savedProfile?.username
-        || normalized,
-      );
+      const savedUsername = normalizeUsername(savedProfile?.tahallus);
       setUserData((current) => ({
         ...current,
         fullName: savedProfile?.ism
@@ -1026,7 +1001,7 @@ function MainApp({ userData: initialUserData, onLogout }) {
               style={{ maxHeight: '85dvh', animation: 'gift-sheet-up 0.28s cubic-bezier(0.22,1,0.36,1) both' }}
             >
               <div className="mx-auto h-1 w-10 rounded-full bg-[#CBD5E1]" />
-              <h2 className="mt-4 text-xl font-black text-[#0F172A]">Profili to‘ldiring</h2>
+              <h2 className="mt-4 text-xl font-black text-[#0F172A]">Profilni to‘ldiring</h2>
               <p className="mt-1 text-xs text-[#64748B]">Ismingiz va takrorlanmas tahallusni kiriting</p>
 
               <div className="mt-4 space-y-3 overflow-y-auto" style={{ maxHeight: 'calc(85dvh - 180px)' }}>
@@ -1050,7 +1025,7 @@ function MainApp({ userData: initialUserData, onLogout }) {
                       type="text"
                       value={setupUsername}
                       onChange={(event) => setSetupUsername(normalizeUsername(event.target.value))}
-                      placeholder={`user${userData.profileId}`}
+                      placeholder="Tahallus"
                       autoComplete="username"
                       maxLength={20}
                       className="w-full rounded-xl border border-[#E2E8F0] bg-white py-3 pl-8 pr-4 text-sm text-[#0F172A] outline-none transition focus:border-[#E8B84B]"

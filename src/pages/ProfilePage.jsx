@@ -93,11 +93,11 @@ export default function ProfilePage({
   const [profileForm, setProfileForm] = useState({
     firstName: userData?.fullName ? userData.fullName.split(' ')[0] : '',
     username: userData?.username || '',
-    userId: userData?.profileId || '',
     birthDate: '2005-04-12',
     gender: 'Erkak',
     phone: userData?.phone || '+998 90 771-02-91',
   });
+  const profileId = userData?.profileId == null ? '' : String(userData.profileId);
   const [editUsernameStatus, setEditUsernameStatus] = useState('idle');
   const [editUsernameStatusText, setEditUsernameStatusText] = useState('');
   const [editUsernameSaveError, setEditUsernameSaveError] = useState('');
@@ -139,6 +139,33 @@ export default function ProfilePage({
     setTimeout(() => {
       setToastMessage('');
     }, 3000);
+  };
+
+  const handleShareProfile = async () => {
+    if (!profileId) return;
+
+    const shareText = [
+      `ID: ${profileId}`,
+      profileForm.username ? `@${profileForm.username}` : '',
+    ].filter(Boolean).join(' | ');
+
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: profileForm.firstName || 'Tarixiy profili',
+          text: shareText,
+        });
+      } else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareText);
+        showToast(t('ID nusxalandi'));
+      } else {
+        throw new Error('Ulashish funksiyasi bu qurilmada mavjud emas.');
+      }
+    } catch (error) {
+      if (error?.name === 'AbortError') return;
+      console.error('Profilni ulashib bo‘lmadi:', error);
+      showToast(t('Profilni ulashib bo‘lmadi'));
+    }
   };
 
   useEffect(() => {
@@ -195,16 +222,11 @@ export default function ProfilePage({
     }
     if (['checking', 'taken', 'invalid', 'error'].includes(editUsernameStatus)) return;
 
-    const username = normalizeUsername(profileForm.username)
-      || `user${profileForm.userId}`;
+    const username = normalizeUsername(profileForm.username);
     void (async () => {
       try {
         const savedProfile = await saveUsernameProfile(profileForm.firstName.trim(), username);
-        const savedUsername = normalizeUsername(
-          savedProfile?.tahallus
-          || savedProfile?.username
-          || username,
-        );
+        const savedUsername = normalizeUsername(savedProfile?.tahallus);
         if (onUpdateUserData) {
           onUpdateUserData({
             ...userData,
@@ -712,7 +734,7 @@ export default function ProfilePage({
                   type="text"
                   value={profileForm.username}
                   onChange={(e) => setProfileForm({ ...profileForm, username: normalizeUsername(e.target.value) })}
-                  placeholder={`user${profileForm.userId}`}
+                  placeholder="Tahallus"
                   maxLength={20}
                   autoComplete="username"
                   className="w-full px-7 py-2.5 sm:py-3 bg-white border border-[#E2E8F0] focus:border-[#E8B84B] rounded-xl text-xs sm:text-sm text-[#0F172A] placeholder-[#94A3B8] outline-none transition"
@@ -739,12 +761,19 @@ export default function ProfilePage({
 
             <div>
               <label className="text-[10px] sm:text-xs text-[#64748B] block mb-1 font-medium">{t('ID')}</label>
-              <input
-                type="text"
-                value={profileForm.userId}
-                readOnly
-                className="w-full px-3 sm:px-4 py-2.5 sm:py-3 bg-[#F1F5F9] border border-[#E2E8F0] rounded-xl text-xs sm:text-sm text-[#64748B] outline-none"
-              />
+              {profileId ? (
+                <input
+                  type="text"
+                  value={profileId}
+                  readOnly
+                  className="w-full px-3 sm:px-4 py-2.5 sm:py-3 bg-[#F1F5F9] border border-[#E2E8F0] rounded-xl text-xs sm:text-sm text-[#64748B] outline-none"
+                />
+              ) : (
+                <div
+                  aria-label="ID yuklanmoqda"
+                  className="h-10 sm:h-11 w-full rounded-xl border border-[#E2E8F0] bg-[#F1F5F9] animate-pulse"
+                />
+              )}
             </div>
 
             <div>
@@ -1632,8 +1661,10 @@ export default function ProfilePage({
             </button>
             <button
               type="button"
-              onClick={() => showToast(t('Havola nusxalandi!'))}
-              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#E2E8F0] flex items-center justify-center text-[#1E293B] transition active:scale-95 cursor-pointer shadow-sm"
+              onClick={handleShareProfile}
+              disabled={!profileId}
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#E2E8F0] flex items-center justify-center text-[#1E293B] transition active:scale-95 cursor-pointer shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
+              aria-label={t('Ulashish')}
             >
               <Share2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
@@ -1657,7 +1688,12 @@ export default function ProfilePage({
           </div>
 
           <p className={`text-[10px] sm:text-xs font-semibold mt-0.5 sm:mt-1 ${selectedBackground?.textTone === 'light' ? 'text-white/90' : 'text-[#0F172A]'}`}>
-            ID: {profileForm.userId} &nbsp;|&nbsp; @{profileForm.username}
+            ID: {profileId || (
+              <span
+                aria-label="ID yuklanmoqda"
+                className="inline-block h-3 w-16 animate-pulse rounded bg-[#E2E8F0] align-middle"
+              />
+            )} &nbsp;|&nbsp; {profileForm.username ? `@${profileForm.username}` : ''}
           </p>
         </div>
       </div>
