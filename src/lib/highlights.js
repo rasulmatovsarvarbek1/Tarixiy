@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { trackLoadStep } from './loadDiagnostics';
 
 const listeners = new Set();
 let cache = [];
@@ -154,12 +155,15 @@ export async function loadAll(force = false) {
   const requestUserId = userId;
   let request;
   request = (async () => {
-    const { data, error } = await client
-      .from('saved_highlights')
-      .select('*')
-      .order('yaratilgan', { ascending: false })
-      .limit(2000);
-    if (error) throw error;
+    const data = await trackLoadStep('saved_highlights', async () => {
+      const { data: rows, error } = await client
+        .from('saved_highlights')
+        .select('*')
+        .order('yaratilgan', { ascending: false })
+        .limit(2000);
+      if (error) throw error;
+      return rows;
+    });
     if (userId !== requestUserId) throw new Error('Sessiya o‘zgardi. Qayta urinib ko‘ring.');
     cache = (data || []).map(mapRow).filter(Boolean);
     initialLoadUserId = userId;
@@ -370,9 +374,15 @@ export function ensureHighlightAuthListener() {
     if (event === 'SIGNED_OUT' || !session) {
       clearHighlightsCache();
     } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
-      void migrateLegacyHighlights()
-        .catch(() => {})
-        .finally(() => { void loadAll().catch(() => {}); });
+      window.setTimeout(() => {
+        void migrateLegacyHighlights()
+          .catch((error) => console.error('Saqlangan belgilarni ko‘chirib bo‘lmadi:', error))
+          .finally(() => {
+            void loadAll().catch((error) => {
+              console.error('Saqlangan belgilarni yuklab bo‘lmadi:', error);
+            });
+          });
+      }, 0);
     }
   });
 }

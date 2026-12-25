@@ -10,7 +10,7 @@ import AdminPage from './pages/AdminPage';
 import { preloadAdminDataForSession } from './lib/lessons';
 import { LanguageProvider } from './lib/language';
 import Onboarding from './components/Onboarding';
-import { supabase } from './lib/supabase';
+import { fetchWithTimeout, supabase } from './lib/supabase';
 import {
   checkUsernameAvailability,
   getUsernameFormatError,
@@ -21,6 +21,14 @@ import { getTelegramDisplayName } from './lib/telegramDisplayName';
 import FaollikPage from './pages/FaollikPage';
 import { preloadFaollikForSession, subscribeToFaollik, getFaollikSnapshot } from './lib/faollik';
 import SplashScreen from './components/SplashScreen';
+import {
+  getLoadDiagnosticsSnapshot,
+  getLoadDiagnosticsText,
+  isLoadDebugEnabled,
+  setLoadDiagnosticSession,
+  subscribeToLoadDiagnostics,
+  trackLoadStep,
+} from './lib/loadDiagnostics';
 import QuizPage from './pages/QuizPage';
 import {
   clearHighlightsCache,
@@ -106,14 +114,15 @@ async function loadUserProfile(user) {
     throw new Error('Foydalanuvchi profili uchun sessiya topilmadi.');
   }
 
-  const { data: profile, error } = await supabase
-    .from('profillar')
-    .select('raqam, tahallus, ism, sinf, yonalish')
-    .eq('user_id', user.id)
-    .maybeSingle();
-  if (error) throw error;
-
-  return profile;
+  return trackLoadStep('profiles', async () => {
+    const { data: profile, error } = await supabase
+      .from('profillar')
+      .select('raqam, tahallus, ism, sinf, yonalish')
+      .eq('user_id', user.id)
+      .maybeSingle();
+    if (error) throw error;
+    return profile;
+  });
 }
 
 function isFaollikPath(pathname) {
@@ -164,6 +173,14 @@ function AppEntry({ onReady, splashComplete }) {
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [profileExists, setProfileExists] = useState(false);
   const [retryAttempt, setRetryAttempt] = useState(0);
+  const diagnostics = useSyncExternalStore(
+    subscribeToLoadDiagnostics,
+    getLoadDiagnosticsSnapshot,
+    getLoadDiagnosticsSnapshot,
+  );
+  const [diagnosticNow, setDiagnosticNow] = useState(0);
+  const [copyStatus, setCopyStatus] = useState('');
+  const profileRequestIdRef = useRef(0);
   const loggingOutRef = useRef(false);
   const pollActiveRef = useRef(false);
   const pollTimeoutRef = useRef(null);
@@ -173,26 +190,42 @@ function AppEntry({ onReady, splashComplete }) {
   const verifiedRef = useRef(false);
 
   useEffect(() => {
+    if (!isLoadDebugEnabled() || entryState !== 'error') return undefined;
+    const intervalId = window.setInterval(() => setDiagnosticNow(Date.now()), 500);
+    return () => window.clearInterval(intervalId);
+  }, [entryState]);
+
+  useEffect(() => {
     let active = true;
     const timeoutId = window.setTimeout(() => {
       active = false;
-      setEntryMessage('Ma’lumotlarni yuklash 10 soniyadan oshdi.');
+      setEntryMessage('Ma’lumotlarni yuklash 25 soniyadan oshdi.');
       setEntryState('error');
       onReady();
-    }, 10000);
+    }, 25000);
 
     const resolveEntryState = async () => {
       try {
         if (supabase) {
-          const { data, error } = await supabase.auth.getSession();
-          if (error) throw error;
+          const { data } = await trackLoadStep('getSession', async () => {
+            const result = await supabase.auth.getSession();
+            if (result.error) throw result.error;
+            setLoadDiagnosticSession(result.data.session);
+            return result;
+          });
           if (data.session) {
             const profile = await loadUserProfile(data.session.user);
             if (active) {
               window.clearTimeout(timeoutId);
               void migrateLegacyHighlights()
-                .catch(() => {})
-                .finally(() => { void loadAll().catch(() => {}); });
+                .catch((migrationError) => {
+                  console.error('Eski saqlangan belgilarni ko‘chirib bo‘lmadi:', migrationError);
+                })
+                .finally(() => {
+                  void loadAll().catch((highlightError) => {
+                    console.error('Saqlangan belgilarni yuklab bo‘lmadi:', highlightError);
+                  });
+                });
               navigateToHome();
               setProfileLoaded(true);
               setProfileExists(Boolean(profile));
@@ -202,6 +235,8 @@ function AppEntry({ onReady, splashComplete }) {
             }
             return;
           }
+        } else {
+          setLoadDiagnosticSession(null);
         }
 
         const onboardingSeen = window.localStorage.getItem(ONBOARDING_SEEN_KEY) === '1';
@@ -246,7 +281,9 @@ function AppEntry({ onReady, splashComplete }) {
     if (!supabase) return undefined;
     ensureHighlightAuthListener();
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      setLoadDiagnosticSession(session);
       if (event === 'SIGNED_OUT' || ((event === 'TOKEN_REFRESHED' || event === 'USER_DELETED') && !session)) {
+        profileRequestIdRef.current += 1;
         clearStudentCaches();
         setUserData(null);
         setProfileLoaded(false);
@@ -353,7 +390,7 @@ function AppEntry({ onReady, splashComplete }) {
       const anonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
       if (!supabaseUrl) throw new Error('Supabase ulanishi sozlanmagan.');
 
-      const response = await fetch(`${supabaseUrl}/functions/v1/kirish`, {
+      const response = await fetchWithTimeout(`${supabaseUrl}/functions/v1/kirish`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -406,25 +443,37 @@ function AppEntry({ onReady, splashComplete }) {
         const currentUserId = authData.session?.user?.id || authData.user?.id;
         if (!currentUserId) throw new Error('Kirish sessiyasi yaratilmadi. Qayta urinib ko‘ring.');
 
-        const profile = await loadUserProfile(currentUser);
+        setLoadDiagnosticSession(authData.session);
         window.localStorage.removeItem(LOGIN_TOKEN_KEY);
         window.localStorage.removeItem(LOGIN_TOKEN_STARTED_KEY);
         verifiedRef.current = false;
 
-        setProfileLoaded(true);
-        setProfileExists(Boolean(profile));
-        setUserData(userDataFromProfile(profile, currentUser));
-        if (profile?.yonalish) {
-          removePendingSelection();
-          navigateToHome();
-          setEntryMessage('');
-          setEntryState('app');
-          return;
-        }
-
-        setSelectionUserId(currentUserId);
+        const profileRequestId = ++profileRequestIdRef.current;
+        setProfileLoaded(false);
+        setProfileExists(false);
+        setUserData(userDataFromProfile(null, currentUser));
+        navigateToHome();
         setEntryMessage('');
-        setEntryState('selection');
+        setEntryState('app');
+        void loadUserProfile(currentUser)
+          .then((profile) => {
+            if (profileRequestId !== profileRequestIdRef.current) return;
+            setProfileLoaded(true);
+            setProfileExists(Boolean(profile));
+            setUserData(userDataFromProfile(profile, currentUser));
+            if (!profile?.yonalish) {
+              setSelectionUserId(currentUserId);
+              setEntryState('selection');
+            } else {
+              removePendingSelection();
+            }
+          })
+          .catch((profileError) => {
+            if (profileRequestId !== profileRequestIdRef.current) return;
+            console.error('Kirishdan keyin profil yuklanmadi:', profileError);
+            setEntryMessage('Profilni yuklab bo‘lmadi. Qayta kirib ko‘ring.');
+            setEntryState('error');
+          });
       }
     } catch (error) {
       verifiedRef.current = false;
@@ -494,7 +543,7 @@ function AppEntry({ onReady, splashComplete }) {
     setIsSubmitting(true);
     setEntryMessage('');
     try {
-      const response = await fetch(`${supabaseUrl}/functions/v1/kirish`, {
+      const response = await fetchWithTimeout(`${supabaseUrl}/functions/v1/kirish`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -553,7 +602,7 @@ function AppEntry({ onReady, splashComplete }) {
     }
     loggingOutRef.current = true;
     try {
-      const { error } = await supabase.auth.signOut();
+      const { error } = await supabase.auth.signOut({ scope: 'local' });
       if (error) throw error;
       clearStudentCaches();
       navigateToEntry();
@@ -589,8 +638,63 @@ function AppEntry({ onReady, splashComplete }) {
   }
   if (entryState === 'error') {
     return (
-      <main className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-[#F8FAFC] px-4 text-center text-[#1E293B]">
+      <main className="flex min-h-dvh flex-col items-center justify-center gap-4 overflow-y-auto bg-[#F8FAFC] px-4 py-6 text-center text-[#1E293B]">
         <p role="alert" className="text-sm font-semibold">{entryMessage}</p>
+        {isLoadDebugEnabled() && (
+          <section className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-4 text-left shadow-sm">
+            <h2 className="text-sm font-bold text-[#0F172A]">Yuklash diagnostikasi</h2>
+            <div className="mt-3 space-y-2 text-xs text-[#334155]">
+              {Object.values(diagnostics.steps).map((step) => (
+                <div key={step.name} className="rounded-xl bg-[#F8FAFC] p-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">{step.label}</span>
+                    <span>
+                      {step.status} · {step.startedAt
+                        ? Math.max(0, diagnosticNow - step.startedAt)
+                        : step.durationMs} ms
+                    </span>
+                  </div>
+                  {step.error && <p className="mt-1 break-words text-[#B91C1C]">{step.error}</p>}
+                </div>
+              ))}
+            </div>
+            <div className="mt-3 space-y-1 break-words text-xs text-[#475569]">
+              <p>Sessiya: {diagnostics.hasSession === null ? 'tekshirilmagan' : diagnostics.hasSession ? 'bor' : 'yo‘q'}</p>
+              <p>Muddati tugaydi: {diagnostics.expiresAt || 'noma’lum'}</p>
+              <p>navigator.onLine: {String(navigator.onLine)}</p>
+              <p>User-Agent: {navigator.userAgent}</p>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const text = getLoadDiagnosticsText(diagnosticNow || Date.now());
+                try {
+                  if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+                  await navigator.clipboard.writeText(text);
+                  setCopyStatus('Nusxalandi');
+                } catch {
+                  try {
+                    const textarea = document.createElement('textarea');
+                    textarea.value = text;
+                    textarea.style.position = 'fixed';
+                    textarea.style.opacity = '0';
+                    document.body.appendChild(textarea);
+                    textarea.select();
+                    const copiedToClipboard = document.execCommand('copy');
+                    textarea.remove();
+                    setCopyStatus(copiedToClipboard ? 'Nusxalandi' : 'Nusxalab bo‘lmadi');
+                  } catch (error) {
+                    console.error('Diagnostikani nusxalab bo‘lmadi:', error);
+                    setCopyStatus('Nusxalab bo‘lmadi');
+                  }
+                }
+              }}
+              className="mt-3 w-full rounded-xl border border-[#CBD5E1] bg-white px-4 py-2.5 text-sm font-semibold text-[#1E293B] active:scale-[0.99]"
+            >
+              Nusxalash{copyStatus ? ` · ${copyStatus}` : ''}
+            </button>
+          </section>
+        )}
         <button
           type="button"
           onClick={() => {
@@ -601,6 +705,15 @@ function AppEntry({ onReady, splashComplete }) {
           className="rounded-xl bg-[#E8B84B] px-5 py-3 text-sm font-bold text-[#0F172A] active:scale-95"
         >
           Qayta urinish
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            void handleLogout().catch((error) => setEntryMessage(error.message));
+          }}
+          className="rounded-xl border border-[#CBD5E1] bg-white px-5 py-3 text-sm font-bold text-[#1E293B] active:scale-95"
+        >
+          Chiqish va qayta kirish
         </button>
       </main>
     );

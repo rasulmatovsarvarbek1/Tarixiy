@@ -1,4 +1,5 @@
 import { requireSupabase, supabase } from './supabase';
+import { trackLoadStep } from './loadDiagnostics';
 
 const LESSON_COLUMNS = 'id,level_id,tartib,fan,sarlavha,muqova,bloklar,holat,yangilangan';
 const MISSING_ROW_ERROR = 'Saqlanmadi: ruxsat yo‘q yoki dars topilmadi';
@@ -156,17 +157,23 @@ export function getAdminDataError() {
 async function fetchPublicLevels() {
   const client = requireSupabase();
   const [levelsResult, lessonsResult] = await Promise.all([
-    client.from('levels')
-      .select('id,sinf,tartib,nom')
-      .order('sinf', { ascending: true })
-      .order('tartib', { ascending: true }),
-    client.from('lessons')
-      .select(LESSON_COLUMNS)
-      .eq('holat', 'elon_qilingan')
-      .order('tartib', { ascending: true }),
+    trackLoadStep('levels', async () => {
+      const result = await client.from('levels')
+        .select('id,sinf,tartib,nom')
+        .order('sinf', { ascending: true })
+        .order('tartib', { ascending: true });
+      if (result.error) throw result.error;
+      return result;
+    }),
+    trackLoadStep('lessons', async () => {
+      const result = await client.from('lessons')
+        .select(LESSON_COLUMNS)
+        .eq('holat', 'elon_qilingan')
+        .order('tartib', { ascending: true });
+      if (result.error) throw result.error;
+      return result;
+    }),
   ]);
-  if (levelsResult.error) throw levelsResult.error;
-  if (lessonsResult.error) throw lessonsResult.error;
   return splitLevels(levelsResult.data || [], lessonsResult.data || []);
 }
 
@@ -260,14 +267,20 @@ export function preloadAdminDataForSession() {
     if (error) throw error;
     if (generation !== adminCacheGeneration) return null;
     const userId = data.session?.user?.id;
-    if (!userId) return null;
+    if (!userId) {
+      await trackLoadStep('admins', async () => null);
+      return null;
+    }
 
-    const { data: admin, error: adminError } = await supabase
-      .from('admins')
-      .select('user_id')
-      .eq('user_id', userId)
-      .maybeSingle();
-    if (adminError) throw adminError;
+    const admin = await trackLoadStep('admins', async () => {
+      const { data: result, error: adminError } = await supabase
+        .from('admins')
+        .select('user_id')
+        .eq('user_id', userId)
+        .maybeSingle();
+      if (adminError) throw adminError;
+      return result;
+    });
     if (generation !== adminCacheGeneration) return null;
     if (!admin) return null;
     return loadAdminData();
