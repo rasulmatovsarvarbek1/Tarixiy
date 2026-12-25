@@ -11,8 +11,10 @@ import {
 } from 'lucide-react';
 import { giftsData } from '../data/giftsData';
 import { profileBackgrounds } from '../data/profileBackgrounds';
+import { purchaseProfileBackground } from '../lib/profileBackgrounds';
 import '../styles/giftAnimations.css';
 import { useLanguage } from '../lib/language';
+import { refreshHolat } from '../lib/faollik';
 
 function GoldCoin({ size = 18, className = '' }) {
   return (
@@ -36,7 +38,8 @@ export default function ShopPage({
   onNavigateToLessons,
   onNavigateToReferral,
   onUpdateCoins,
-  profileBackgroundState = { loading: false, error: '' },
+  onBackgroundPurchased,
+  profileBackgroundState = { ownedIds: [], loading: false, error: '' },
 }) {
   const { t } = useLanguage();
   const [activeCategory, setActiveCategory] = useState('gifts');
@@ -45,6 +48,9 @@ export default function ShopPage({
   const [tappedId, setTappedId] = useState(null);
   const [purchasedId, setPurchasedId] = useState(null);
   const [selectedBackground, setSelectedBackground] = useState(null);
+  const [backgroundPurchaseStatus, setBackgroundPurchaseStatus] = useState(null);
+  const [backgroundPurchaseBusy, setBackgroundPurchaseBusy] = useState(false);
+  const [backgroundInsufficient, setBackgroundInsufficient] = useState(false);
 
   const getInitials = (name = '') => {
     return name
@@ -88,10 +94,49 @@ export default function ShopPage({
   const handleBackgroundTap = (background) => {
     setSelectedBackground(background);
     setBackgroundPurchaseStatus(null);
+    setBackgroundInsufficient(false);
   };
 
   const handleCloseBackgroundModal = () => {
     setSelectedBackground(null);
+    setBackgroundPurchaseStatus(null);
+    setBackgroundInsufficient(false);
+  };
+
+  const isBackgroundNotEnough = selectedBackground
+    ? !profileBackgroundState.ownedIds.includes(selectedBackground.id)
+      && (backgroundInsufficient || userCoins < selectedBackground.price)
+    : false;
+
+  const handleBuyBackground = async (background) => {
+    if (!background || backgroundPurchaseBusy) return;
+    setBackgroundPurchaseBusy(true);
+    setBackgroundPurchaseStatus(null);
+    setBackgroundInsufficient(false);
+    try {
+      const state = await purchaseProfileBackground(background.id);
+      onBackgroundPurchased?.(state);
+      setBackgroundPurchaseStatus('success');
+      void refreshHolat().catch((error) => {
+        console.error('Fon xarididan keyin tangalar yangilanmadi:', error);
+      });
+      setTimeout(() => {
+        setSelectedBackground(null);
+        setBackgroundPurchaseStatus(null);
+      }, 1800);
+    } catch (error) {
+      console.error('Profil fonini sotib olib bo‘lmadi:', error);
+      if (/tanga.*yetarli|yetarli.*tanga|insufficient|not enough/i.test(error?.message || '')) {
+        setBackgroundInsufficient(true);
+        void refreshHolat().catch((refreshError) => {
+          console.error('Tanga miqdorini yangilab bo‘lmadi:', refreshError);
+        });
+      } else {
+        setBackgroundPurchaseStatus(error?.message || 'Profil fonini sotib olib bo‘lmadi');
+      }
+    } finally {
+      setBackgroundPurchaseBusy(false);
+    }
   };
 
   // Har bir rasm uchun qaysi animatsiya class ishlatilishini aniqlash
@@ -196,9 +241,19 @@ export default function ShopPage({
                     </div>
                   </div>
                   <div className="flex items-center justify-center pt-2.5">
-                    <div className="inline-flex items-center rounded-full border border-[#E2E8F0] bg-[#F1F5F9] px-3 py-1">
-                      <span className="text-xs font-black text-[#64748B]">{t('Tez orada')}</span>
-                    </div>
+                    {profileBackgroundState.ownedIds.includes(background.id) ? (
+                      <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1">
+                        <Check className="h-4 w-4 text-emerald-600" />
+                        <span className="text-xs font-black text-emerald-700">{t('Olingan')}</span>
+                      </div>
+                    ) : (
+                      <div className="inline-flex items-center gap-1.5 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-3 py-1">
+                        <GoldCoin size={16} />
+                        <span className="text-xs font-black text-[#92400E]">
+                          {background.price.toLocaleString()}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </article>
               );
@@ -394,14 +449,68 @@ export default function ShopPage({
               {t('Bu fonni sahifangizda namoyish qiling')}
             </p>
 
+            {backgroundPurchaseStatus === 'success' && (
+              <div className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-bold text-emerald-800">
+                <Check className="h-4 w-4 text-emerald-600" />
+                <span>{t('Fon muvaffaqiyatli sotib olindi!')}</span>
+              </div>
+            )}
+            {backgroundPurchaseStatus && backgroundPurchaseStatus !== 'success' && (
+              <div className="mt-3 flex w-full items-start gap-2 rounded-2xl border border-amber-200/90 bg-amber-50 p-3 text-amber-900">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <span className="text-xs font-semibold">{t(backgroundPurchaseStatus)}</span>
+              </div>
+            )}
+            {isBackgroundNotEnough && (
+              <div className="mt-3 flex w-full flex-col items-center gap-1 rounded-2xl border border-amber-200/90 bg-amber-50 p-3 text-center text-amber-900">
+                <div className="flex items-center gap-1.5 text-xs font-black text-amber-800">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+                  <span>{t('Tanga yetarli emas')}</span>
+                </div>
+                <p className="text-[11.5px] font-medium text-amber-700/90">
+                  {t('Tanga to‘plash uchun darslikni ko‘rishingiz mumkin')}
+                </p>
+              </div>
+            )}
+
             <div className="mt-4 w-full">
-              <button
-                type="button"
-                disabled
-                className="flex w-full cursor-not-allowed items-center justify-center rounded-2xl border border-[#E2E8F0] bg-[#F1F5F9] py-4 text-base font-black text-[#64748B]"
-              >
-                {t('Tez orada')}
-              </button>
+              {profileBackgroundState.ownedIds.includes(selectedBackground.id) ? (
+                <button
+                  type="button"
+                  disabled
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 py-4 text-base font-black text-emerald-700"
+                >
+                  <Check className="h-5 w-5" />
+                  {t('Olingan')}
+                </button>
+              ) : isBackgroundNotEnough ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleCloseBackgroundModal();
+                    onNavigateToLessons?.();
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#3B82F6] py-4 text-base font-black text-white shadow-lg transition hover:bg-[#2563EB] active:scale-[0.98]"
+                >
+                  <BookOpen className="h-5 w-5" />
+                  <span>{t('Darsni ko‘rish')}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleBuyBackground(selectedBackground)}
+                  disabled={backgroundPurchaseBusy || backgroundPurchaseStatus === 'success'}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#3B82F6] py-4 text-base font-black text-white shadow-lg transition hover:bg-[#2563EB] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <span>{backgroundPurchaseBusy ? t('Saqlanmoqda...') : t('Fon sotib olish:')}</span>
+                  {!backgroundPurchaseBusy && (
+                    <span className="flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-sm font-black">
+                      <GoldCoin size={16} />
+                      {selectedBackground.price.toLocaleString()}
+                    </span>
+                  )}
+                </button>
+              )}
             </div>
           </div>
         </div>,

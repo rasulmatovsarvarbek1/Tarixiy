@@ -808,6 +808,7 @@ function MainApp({
   const [appTheme, setAppTheme] = useState(getInitialAppTheme);
   const [profileBackgroundState, setProfileBackgroundState] = useState({
     selectedId: null,
+    ownedIds: [],
     loading: true,
     error: '',
   });
@@ -938,6 +939,7 @@ function MainApp({
         if (active) {
           setProfileBackgroundState({
             selectedId: null,
+            ownedIds: [],
             loading: false,
             error: error.message,
           });
@@ -950,10 +952,20 @@ function MainApp({
   }, []);
 
   const handleApplyProfileBackground = async (backgroundId) => {
-    await saveProfileBackground(backgroundId);
+    await saveProfileBackground(backgroundId, profileBackgroundState.ownedIds);
     setProfileBackgroundState((current) => ({
       ...current,
       selectedId: backgroundId,
+      error: '',
+    }));
+  };
+
+  const handleBackgroundPurchased = (state) => {
+    if (!state) return;
+    setProfileBackgroundState((current) => ({
+      ...current,
+      selectedId: state.selectedId ?? current.selectedId,
+      ownedIds: Array.isArray(state.ownedIds) ? state.ownedIds : current.ownedIds,
       error: '',
     }));
   };
@@ -1102,6 +1114,7 @@ function MainApp({
                   userCoins={currentCoins}
                   setUserCoins={setUserCoins}
                   profileBackgroundState={profileBackgroundState}
+                  onBackgroundPurchased={handleBackgroundPurchased}
                   onNavigateActivity={navigateActivity}
                   onNavigateQuiz={navigateQuiz}
                   onNavigatePremium={() => {

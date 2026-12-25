@@ -33,6 +33,7 @@ import { Search, Trash2 } from 'lucide-react';
 import { dashboardData } from '../data/dashboardData';
 import ShopPage from './ShopPage';
 import BilimdonlarPage from './BilimdonlarPage';
+import RankingPage from './RankingPage';
 import { useLanguage } from '../lib/language';
 import { getFaollikSnapshot, subscribeToFaollik } from '../lib/faollik';
 import {
@@ -116,6 +117,7 @@ export default function HomePage({
   userCoins = 16,
   setUserCoins,
   profileBackgroundState,
+  onBackgroundPurchased,
   onNavigatePremium,
   onNavigateActivity,
   onNavigateQuiz,
@@ -730,6 +732,7 @@ export default function HomePage({
         userCoins={userCoins}
         onUpdateCoins={setUserCoins}
         profileBackgroundState={profileBackgroundState}
+        onBackgroundPurchased={onBackgroundPurchased}
         onBack={() => setActiveSubPage(null)}
         onNavigateToLessons={() => {
           setActiveSubPage(null);
@@ -901,7 +904,11 @@ export default function HomePage({
     return <BilimdonlarPage onBack={() => setActiveSubPage(null)} />;
   }
 
-  if (activeSubPage === '/quiz' || activeSubPage === '/calendar' || activeSubPage === '/ranking') {
+  if (activeSubPage === '/ranking') {
+    return <RankingPage onBack={() => setActiveSubPage(null)} />;
+  }
+
+  if (activeSubPage === '/quiz' || activeSubPage === '/calendar') {
     const currentBtn = FOUR_BUTTONS.find((b) => b.path === activeSubPage);
     const BtnIcon = currentBtn?.IconComponent;
     return (

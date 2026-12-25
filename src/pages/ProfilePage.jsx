@@ -43,7 +43,7 @@ import {
 export default function ProfilePage({
   userData,
   onUpdateUserData,
-  profileBackgroundState = { selectedId: null, loading: false, error: '' },
+  profileBackgroundState = { selectedId: null, ownedIds: [], loading: false, error: '' },
   onApplyProfileBackground,
   onLogout,
   currentPage: externalCurrentPage,
@@ -129,7 +129,12 @@ export default function ProfilePage({
   const selectedBackground = profileBackgrounds.find(
     (background) => background.id === profileBackgroundState.selectedId,
   );
-  const availableEditBackgrounds = profileBackgrounds.filter((background) => background.id < 10);
+  const freeEditBackgrounds = profileBackgrounds.filter((background) => background.id < 10);
+  const purchasedEditBackgrounds = profileBackgrounds.filter((background) => (
+    background.id >= 10
+    && (profileBackgroundState.ownedIds.includes(background.id)
+      || background.id === profileBackgroundState.selectedId)
+  ));
   const pendingBackground = profileBackgrounds.find(
     (background) => background.id === activeBackgroundId,
   );
@@ -980,44 +985,81 @@ export default function ProfilePage({
                   {backgroundError || profileBackgroundState.error}
                 </p>
               )}
-              <div className="grid max-h-[52vh] grid-cols-2 gap-3 overflow-y-auto pr-1">
-                <button
-                  type="button"
-                  onClick={() => setPendingBackgroundId(null)}
-                  aria-pressed={activeBackgroundId === null}
-                  aria-label={t('Standart fon')}
-                  className={`flex flex-col overflow-hidden rounded-2xl border-2 transition active:scale-[0.98] ${
-                    activeBackgroundId === null
-                      ? 'border-[#E8B84B] shadow-sm'
-                      : 'border-[#E2E8F0]'
-                  }`}
-                >
-                  <span className="flex aspect-[4/3] w-full items-center justify-center bg-[#F1F5F9] text-[#64748B]">
-                    <ImageIcon className="h-6 w-6" />
-                  </span>
-                  <span className="w-full py-2 text-xs font-semibold text-[#334155]">{t('Standart fon')}</span>
-                </button>
-                {availableEditBackgrounds.map((background) => (
-                  <button
-                    type="button"
-                    key={background.id}
-                    onClick={() => setPendingBackgroundId(background.id)}
-                    aria-pressed={activeBackgroundId === background.id}
-                    aria-label={t('Profil foni {id}', { id: background.id })}
-                    className={`overflow-hidden rounded-2xl border-2 transition active:scale-[0.98] ${
-                      activeBackgroundId === background.id
-                        ? 'border-[#E8B84B] shadow-sm'
-                        : 'border-[#E2E8F0]'
-                    }`}
-                  >
-                    <img
-                      src={background.src}
-                      alt=""
-                      className="aspect-[4/3] w-full object-cover"
-                      loading="lazy"
-                    />
-                  </button>
-                ))}
+              <div className="max-h-[52vh] space-y-4 overflow-y-auto pr-1">
+                <section>
+                  <h3 className="mb-2 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                    {t('Bepul fonlar')}
+                  </h3>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setPendingBackgroundId(null)}
+                      aria-pressed={activeBackgroundId === null}
+                      aria-label={t('Standart fon')}
+                      className={`flex flex-col overflow-hidden rounded-2xl border-2 transition active:scale-[0.98] ${
+                        activeBackgroundId === null
+                          ? 'border-[#E8B84B] shadow-sm'
+                          : 'border-[#E2E8F0]'
+                      }`}
+                    >
+                      <span className="flex aspect-[4/3] w-full items-center justify-center bg-[#F1F5F9] text-[#64748B]">
+                        <ImageIcon className="h-6 w-6" />
+                      </span>
+                      <span className="w-full py-2 text-xs font-semibold text-[#334155]">{t('Standart fon')}</span>
+                    </button>
+                    {freeEditBackgrounds.map((background) => (
+                      <button
+                        type="button"
+                        key={background.id}
+                        onClick={() => setPendingBackgroundId(background.id)}
+                        aria-pressed={activeBackgroundId === background.id}
+                        aria-label={t('Profil foni {id}', { id: background.id })}
+                        className={`overflow-hidden rounded-2xl border-2 transition active:scale-[0.98] ${
+                          activeBackgroundId === background.id
+                            ? 'border-[#E8B84B] shadow-sm'
+                            : 'border-[#E2E8F0]'
+                        }`}
+                      >
+                        <img
+                          src={background.src}
+                          alt=""
+                          className="aspect-[4/3] w-full object-cover"
+                          loading="lazy"
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </section>
+                {purchasedEditBackgrounds.length > 0 && (
+                  <section>
+                    <h3 className="mb-2 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                      {t('Sotib olingan bannerlar')}
+                    </h3>
+                    <div className="grid grid-cols-2 gap-3">
+                      {purchasedEditBackgrounds.map((background) => (
+                        <button
+                          type="button"
+                          key={background.id}
+                          onClick={() => setPendingBackgroundId(background.id)}
+                          aria-pressed={activeBackgroundId === background.id}
+                          aria-label={t('Profil foni {id}', { id: background.id })}
+                          className={`overflow-hidden rounded-2xl border-2 transition active:scale-[0.98] ${
+                            activeBackgroundId === background.id
+                              ? 'border-[#E8B84B] shadow-sm'
+                              : 'border-[#E2E8F0]'
+                          }`}
+                        >
+                          <img
+                            src={background.src}
+                            alt=""
+                            className="aspect-[4/3] w-full object-cover"
+                            loading="lazy"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
               </div>
               <button
                 type="button"
