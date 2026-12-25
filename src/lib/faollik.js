@@ -200,6 +200,13 @@ export function getHolat() {
   return loadHolat(false);
 }
 
+export function updateHolatTanga(nextTanga) {
+  const numeric = Number(nextTanga);
+  if (!Number.isFinite(numeric) || numeric < 0) return;
+  if (!snapshot.holat || typeof snapshot.holat !== 'object') return;
+  publish({ holat: { ...snapshot.holat, tanga: numeric } });
+}
+
 export async function qoshFaollik(soniya) {
   if (!Number.isInteger(soniya) || soniya < 1 || soniya > 60) {
     throw new RangeError('Faollik soniyasi 1 dan 60 gacha butun son bo‘lishi kerak.');

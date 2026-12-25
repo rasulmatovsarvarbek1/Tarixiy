@@ -33,16 +33,32 @@ function GoldCoin({ size = 18, className = '' }) {
   );
 }
 
+const baseShopBackgrounds = profileBackgrounds.filter(
+  (background) => background.id >= 10 && background.id !== 18,
+);
+
 export default function ShopPage({
   userData,
   onBack,
   onNavigateToLessons,
   onNavigateToReferral,
   onBackgroundPurchased,
-  profileBackgroundState = { ownedIds: [], loading: false, error: '' },
+  profileBackgroundState = { ownedIds: [], pricesById: {}, activeIds: [], loading: false, error: '' },
 }) {
   const { t } = useLanguage();
   const { tanga, loading: statsLoading } = useAccountStats();
+  const pricesById = profileBackgroundState.pricesById || {};
+  const activeIds = profileBackgroundState.activeIds || [];
+  const shopBackgrounds = profileBackgroundState.error
+    ? []
+    : baseShopBackgrounds
+      .filter((background) => (
+        profileBackgroundState.loading || activeIds.includes(background.id)
+      ))
+      .map((background) => ({
+        ...background,
+        price: Number.isFinite(pricesById[background.id]) ? pricesById[background.id] : null,
+      }));
   const [activeCategory, setActiveCategory] = useState('gifts');
   const [selectedGift, setSelectedGift] = useState(null);
   const [purchaseStatus, setPurchaseStatus] = useState(null);
@@ -94,11 +110,19 @@ export default function ShopPage({
 
   const isBackgroundNotEnough = selectedBackground
     ? !profileBackgroundState.ownedIds.includes(selectedBackground.id)
-      && (backgroundInsufficient || (tanga !== null && tanga < selectedBackground.price))
+      && (backgroundInsufficient || (tanga !== null && selectedBackground.price !== null && tanga < selectedBackground.price))
     : false;
 
   const handleBuyBackground = async (background) => {
-    if (!background || backgroundPurchaseBusy || statsLoading || tanga === null) return;
+    if (
+      !background
+      || backgroundPurchaseBusy
+      || statsLoading
+      || profileBackgroundState.loading
+      || tanga === null
+      || background.price === null
+      || profileBackgroundState.ownedIds.includes(background.id)
+    ) return;
     setBackgroundPurchaseBusy(true);
     setBackgroundPurchaseStatus(null);
     setBackgroundInsufficient(false);
@@ -209,7 +233,7 @@ export default function ShopPage({
               <p className="mt-0.5 text-xs text-[#64748B]">{t('Profil uchun fon tanlang')}</p>
             </div>
             <span className="rounded-full border border-[#E2E8F0] bg-[#F1F5F9] px-2.5 py-1 text-xs font-bold text-[#64748B]">
-              {profileBackgrounds.filter((background) => background.id >= 10).length} {t('ta')}
+              {shopBackgrounds.length} {t('ta')}
             </span>
           </div>
           {profileBackgroundState.error && (
@@ -221,7 +245,7 @@ export default function ShopPage({
             <p role="status" className="mb-3 text-xs text-[#64748B]">{t('Fonlar yuklanmoqda...')}</p>
           )}
           <div className="grid grid-cols-2 gap-3.5">
-            {profileBackgrounds.filter((background) => background.id >= 10).map((background) => {
+            {shopBackgrounds.map((background) => {
               return (
                 <article
                   key={background.id}
@@ -249,7 +273,7 @@ export default function ShopPage({
                       <div className="inline-flex items-center gap-1.5 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-3 py-1">
                         <GoldCoin size={16} />
                         <span className="text-xs font-black text-[#92400E]">
-                          {background.price.toLocaleString()}
+                          {background.price === null ? '—' : background.price.toLocaleString()}
                         </span>
                       </div>
                     )}
@@ -500,14 +524,21 @@ export default function ShopPage({
                 <button
                   type="button"
                   onClick={() => handleBuyBackground(selectedBackground)}
-                  disabled={statsLoading || tanga === null || backgroundPurchaseBusy || backgroundPurchaseStatus === 'success'}
+                  disabled={
+                    statsLoading
+                    || profileBackgroundState.loading
+                    || tanga === null
+                    || selectedBackground.price === null
+                    || backgroundPurchaseBusy
+                    || backgroundPurchaseStatus === 'success'
+                  }
                   className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#3B82F6] py-4 text-base font-black text-white shadow-lg transition hover:bg-[#2563EB] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <span>{backgroundPurchaseBusy ? t('Saqlanmoqda...') : t('Fon sotib olish:')}</span>
                   {!backgroundPurchaseBusy && (
                     <span className="flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-sm font-black">
                       <GoldCoin size={16} />
-                      {selectedBackground.price.toLocaleString()}
+                      {selectedBackground.price === null ? '—' : selectedBackground.price.toLocaleString()}
                     </span>
                   )}
                 </button>

@@ -806,6 +806,8 @@ function MainApp({
   const [profileBackgroundState, setProfileBackgroundState] = useState({
     selectedId: null,
     ownedIds: [],
+    pricesById: {},
+    activeIds: [],
     loading: true,
     error: '',
   });
@@ -937,6 +939,8 @@ function MainApp({
           setProfileBackgroundState({
             selectedId: null,
             ownedIds: [],
+            pricesById: {},
+            activeIds: [],
             loading: false,
             error: error.message,
           });
@@ -957,14 +961,30 @@ function MainApp({
     }));
   };
 
+  const handleRefreshProfileBackgrounds = async () => {
+    try {
+      const state = await loadProfileBackgroundState();
+      setProfileBackgroundState({ ...state, loading: false, error: '' });
+    } catch (error) {
+      console.error('Profil fonlarini yangilab bo‘lmadi:', error);
+    }
+  };
+
   const handleBackgroundPurchased = (state) => {
     if (!state) return;
     setProfileBackgroundState((current) => ({
       ...current,
-      selectedId: state.selectedId ?? current.selectedId,
-      ownedIds: Array.isArray(state.ownedIds) ? state.ownedIds : current.ownedIds,
+      selectedId: state.selectedId !== undefined ? state.selectedId : current.selectedId,
+      ownedIds: Array.isArray(state.ownedIds)
+        ? state.ownedIds
+        : state.purchasedId !== undefined
+          ? [...new Set([...current.ownedIds, state.purchasedId])]
+          : current.ownedIds,
+      pricesById: state.pricesById !== undefined ? state.pricesById : current.pricesById,
+      activeIds: state.activeIds !== undefined ? state.activeIds : current.activeIds,
       error: '',
     }));
+    void handleRefreshProfileBackgrounds();
   };
 
   useEffect(() => {

@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { profileBackgrounds } from '../data/profileBackgrounds';
+import { updateHolatTanga } from './faollik';
 
 const freeBackgroundIds = profileBackgrounds
   .filter((background) => background.id < 10)
@@ -9,32 +10,25 @@ const paidBackgroundIds = new Set(profileBackgrounds
   .filter((background) => background.id >= 10)
   .map((background) => background.id));
 
-function getOwnedBackgroundStorageKey(userId) {
-  return `tarixiy:owned-profile-backgrounds:${userId}`;
-}
-
-function readOwnedBackgroundIds(userId) {
-  try {
-    const stored = window.localStorage.getItem(getOwnedBackgroundStorageKey(userId));
-    if (!stored) return [];
-    const ids = JSON.parse(stored);
-    if (!Array.isArray(ids)) throw new Error('Saqlangan fonlar ro‘yxati noto‘g‘ri.');
-    return [...new Set(ids.map(Number).filter((id) => paidBackgroundIds.has(id)))];
-  } catch (error) {
-    console.warn('Sotib olingan fonlar ro‘yxatini o‘qib bo‘lmadi:', error);
-    return [];
+function parseReturnedTanga(data) {
+  const payload = Array.isArray(data) ? data[0] : data;
+  if (payload === null || payload === undefined) return null;
+  if (typeof payload === 'number' || typeof payload === 'string') {
+    const trimmed = String(payload).trim();
+    if (!trimmed) return null;
+    const value = Number(trimmed);
+    return Number.isFinite(value) && value >= 0 ? value : null;
   }
-}
-
-function cacheOwnedBackgroundIds(userId, ids) {
-  try {
-    window.localStorage.setItem(
-      getOwnedBackgroundStorageKey(userId),
-      JSON.stringify([...new Set(ids.filter((id) => paidBackgroundIds.has(id)))]),
-    );
-  } catch (error) {
-    console.error('Sotib olingan fonlar ro‘yxatini saqlab bo‘lmadi:', error);
+  if (typeof payload === 'object') {
+    const candidate = payload.tanga
+      ?? payload.yangi_tanga
+      ?? payload.new_balance
+      ?? payload.fon_sotib_olish;
+    if (candidate === null || candidate === undefined || candidate === '') return null;
+    const value = Number(candidate);
+    return Number.isFinite(value) && value >= 0 ? value : null;
   }
+  return null;
 }
 
 async function getCurrentUserId() {
@@ -48,22 +42,42 @@ async function getCurrentUserId() {
 
 export async function loadProfileBackgroundState() {
   if (!supabase) {
-    return { selectedId: null, ownedIds: freeBackgroundIds };
+    return {
+      selectedId: null,
+      ownedIds: freeBackgroundIds,
+      pricesById: {},
+      activeIds: [],
+    };
   }
 
   const userId = await getCurrentUserId();
-  const { data, error } = await supabase
-    .from('profillar')
-    .select('tanlangan_fon')
-    .eq('user_id', userId)
-    .maybeSingle();
-  if (error) {
-    throw new Error(`Profil fonlarini yuklab bo‘lmadi: ${error.message}`);
+  const [profileRes, fonlarRes, ownedRes] = await Promise.all([
+    supabase
+      .from('profillar')
+      .select('tanlangan_fon')
+      .eq('user_id', userId)
+      .maybeSingle(),
+    supabase
+      .from('fonlar')
+      .select('id, narx, faol'),
+    supabase
+      .from('sotib_olingan_fonlar')
+      .select('fon_id'),
+  ]);
+
+  if (profileRes.error) {
+    throw new Error(`Profil fonlarini yuklab bo‘lmadi: ${profileRes.error.message}`);
+  }
+  if (fonlarRes.error) {
+    throw new Error(`Fon narxlarini yuklab bo‘lmadi: ${fonlarRes.error.message}`);
+  }
+  if (ownedRes.error) {
+    throw new Error(`Sotib olingan fonlarni yuklab bo‘lmadi: ${ownedRes.error.message}`);
   }
 
-  const storedSelectedId = data?.tanlangan_fon == null
+  const storedSelectedId = profileRes.data?.tanlangan_fon == null
     ? null
-    : Number(data.tanlangan_fon);
+    : Number(profileRes.data.tanlangan_fon);
   if (
     storedSelectedId !== null
     && (!Number.isInteger(storedSelectedId) || !validBackgroundIds.has(storedSelectedId))
@@ -71,13 +85,33 @@ export async function loadProfileBackgroundState() {
     throw new Error('Profil fonlari server javobida yaroqsiz ID bor.');
   }
 
-  const ownedIds = readOwnedBackgroundIds(userId);
-  if (storedSelectedId !== null && paidBackgroundIds.has(storedSelectedId)) {
-    ownedIds.push(storedSelectedId);
+  const pricesById = {};
+  const activeIds = [];
+  for (const row of fonlarRes.data || []) {
+    const id = Number(row?.id);
+    if (!Number.isInteger(id) || !paidBackgroundIds.has(id)) continue;
+    const price = Number(row?.narx);
+    if (Number.isFinite(price) && price >= 0) {
+      pricesById[id] = price;
+    }
+    if (row?.faol === true) {
+      activeIds.push(id);
+    }
   }
+
+  const purchasedIds = [];
+  for (const row of ownedRes.data || []) {
+    const id = Number(row?.fon_id);
+    if (Number.isInteger(id) && paidBackgroundIds.has(id)) {
+      purchasedIds.push(id);
+    }
+  }
+
   return {
     selectedId: storedSelectedId,
-    ownedIds: [...new Set([...freeBackgroundIds, ...ownedIds])],
+    ownedIds: [...new Set([...freeBackgroundIds, ...purchasedIds])],
+    pricesById,
+    activeIds: [...new Set(activeIds)],
   };
 }
 
@@ -93,7 +127,8 @@ export async function saveProfileBackground(backgroundId, ownedIds = []) {
     throw new Error('Bu profil fonini tanlash uchun avval sotib oling.');
   }
 
-  const { error } = await supabase.rpc('fon_tanlash', { p_fon: backgroundId });
+  const pFon = backgroundId === null ? null : String(backgroundId);
+  const { error } = await supabase.rpc('fon_tanlash', { p_fon: pFon });
   if (error) {
     throw new Error(`Profil fonini saqlab bo‘lmadi: ${error.message}`);
   }
@@ -103,36 +138,26 @@ export async function purchaseProfileBackground(backgroundId) {
   if (!supabase) {
     throw new Error('Fon sotib olish uchun Supabase orqali tizimga kiring.');
   }
-  if (!paidBackgroundIds.has(backgroundId)) {
+  const id = Number(backgroundId);
+  if (!Number.isInteger(id) || !paidBackgroundIds.has(id)) {
     throw new Error('Noto‘g‘ri profil foni tanlandi.');
   }
 
-  const userId = await getCurrentUserId();
-  const { data, error } = await supabase.rpc('purchase_profile_background', {
-    background_id: backgroundId,
+  await getCurrentUserId();
+  const { data, error } = await supabase.rpc('fon_sotib_olish', {
+    p_fon: String(id),
   });
   if (error) {
     throw new Error(error.message || 'Profil fonini sotib olib bo‘lmadi.');
   }
 
-  const result = Array.isArray(data) ? data[0] : data;
-  const ownedIds = Array.isArray(result?.owned_ids)
-    ? result.owned_ids.map(Number)
-    : [...readOwnedBackgroundIds(userId), backgroundId];
-  if (
-    ownedIds.some((id) => !validBackgroundIds.has(id))
-    || !ownedIds.includes(backgroundId)
-  ) {
-    throw new Error('Xarid natijasida fonlar ro‘yxati noto‘g‘ri qaytdi.');
+  const tanga = parseReturnedTanga(data);
+  if (tanga !== null) {
+    updateHolatTanga(tanga);
   }
 
-  const selectedId = result?.selected_id == null ? null : Number(result.selected_id);
-  if (selectedId !== null && !validBackgroundIds.has(selectedId)) {
-    throw new Error('Xarid natijasida tanlangan fon ID’si noto‘g‘ri qaytdi.');
-  }
-  cacheOwnedBackgroundIds(userId, ownedIds);
   return {
-    selectedId,
-    ownedIds: [...new Set([...freeBackgroundIds, ...ownedIds])],
+    purchasedId: id,
+    tanga,
   };
 }
