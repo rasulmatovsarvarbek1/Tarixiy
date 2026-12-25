@@ -137,6 +137,7 @@ export default function App() {
   const isAdminRoute = window.location.pathname.startsWith('/admin');
   const [entryReady, setEntryReady] = useState(isAdminRoute);
   const handleEntryReady = useCallback(() => setEntryReady(true), []);
+  const handleSplashDone = useCallback(() => setSplash(false), []);
 
   useEffect(() => {
     void preloadAdminDataForSession();
@@ -144,20 +145,25 @@ export default function App() {
 
   return (
     <>
-      {splash && <SplashScreen canFinish={entryReady} onDone={() => setSplash(false)} />}
+      {splash && <SplashScreen canFinish={entryReady} onDone={handleSplashDone} />}
       <LanguageProvider>
-        {isAdminRoute ? <AdminPage /> : <AppEntry onReady={handleEntryReady} />}
+        {isAdminRoute
+          ? <AdminPage />
+          : <AppEntry onReady={handleEntryReady} splashComplete={!splash} />}
       </LanguageProvider>
     </>
   );
 }
 
-function AppEntry({ onReady }) {
+function AppEntry({ onReady, splashComplete }) {
   const [entryState, setEntryState] = useState('checking');
   const [entryMessage, setEntryMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [selectionUserId, setSelectionUserId] = useState(null);
   const [userData, setUserData] = useState(null);
+  const [profileLoaded, setProfileLoaded] = useState(false);
+  const [profileExists, setProfileExists] = useState(false);
+  const [retryAttempt, setRetryAttempt] = useState(0);
   const loggingOutRef = useRef(false);
   const pollActiveRef = useRef(false);
   const pollTimeoutRef = useRef(null);
@@ -168,6 +174,13 @@ function AppEntry({ onReady }) {
 
   useEffect(() => {
     let active = true;
+    const timeoutId = window.setTimeout(() => {
+      active = false;
+      setEntryMessage('Ma’lumotlarni yuklash 10 soniyadan oshdi.');
+      setEntryState('error');
+      onReady();
+    }, 10000);
+
     const resolveEntryState = async () => {
       try {
         if (supabase) {
@@ -175,11 +188,14 @@ function AppEntry({ onReady }) {
           if (error) throw error;
           if (data.session) {
             const profile = await loadUserProfile(data.session.user);
-            void migrateLegacyHighlights()
-              .catch(() => {})
-              .finally(() => { void loadAll().catch(() => {}); });
-            navigateToHome();
             if (active) {
+              window.clearTimeout(timeoutId);
+              void migrateLegacyHighlights()
+                .catch(() => {})
+                .finally(() => { void loadAll().catch(() => {}); });
+              navigateToHome();
+              setProfileLoaded(true);
+              setProfileExists(Boolean(profile));
               setUserData(userDataFromProfile(profile, data.session.user));
               setEntryState('app');
               onReady();
@@ -198,20 +214,23 @@ function AppEntry({ onReady }) {
             : Date.now() + (5 * 60 * 1000);
           verifiedRef.current = false;
           if (active) {
+            window.clearTimeout(timeoutId);
             setEntryState('waiting');
             onReady();
           }
           return;
         }
         if (active) {
+          window.clearTimeout(timeoutId);
           setEntryState(onboardingSeen ? 'register' : 'onboarding');
           onReady();
         }
       } catch (error) {
         console.error('Kirish holatini tekshirib bo‘lmadi:', error);
         if (!active) return;
+        window.clearTimeout(timeoutId);
         setEntryMessage('Sessiyani tekshirib bo‘lmadi. Qayta kirib ko‘ring.');
-        setEntryState('register');
+        setEntryState('error');
         onReady();
       }
     };
@@ -219,8 +238,9 @@ function AppEntry({ onReady }) {
     void resolveEntryState();
     return () => {
       active = false;
+      window.clearTimeout(timeoutId);
     };
-  }, [onReady]);
+  }, [onReady, retryAttempt]);
 
   useEffect(() => {
     if (!supabase) return undefined;
@@ -229,6 +249,8 @@ function AppEntry({ onReady }) {
       if (event === 'SIGNED_OUT' || ((event === 'TOKEN_REFRESHED' || event === 'USER_DELETED') && !session)) {
         clearStudentCaches();
         setUserData(null);
+        setProfileLoaded(false);
+        setProfileExists(false);
         setSelectionUserId(null);
         setEntryMessage(loggingOutRef.current ? '' : 'Sessiya tugadi. Telegram orqali qayta kiring.');
         navigateToEntry();
@@ -389,6 +411,8 @@ function AppEntry({ onReady }) {
         window.localStorage.removeItem(LOGIN_TOKEN_STARTED_KEY);
         verifiedRef.current = false;
 
+        setProfileLoaded(true);
+        setProfileExists(Boolean(profile));
         setUserData(userDataFromProfile(profile, currentUser));
         if (profile?.yonalish) {
           removePendingSelection();
@@ -534,6 +558,8 @@ function AppEntry({ onReady }) {
       clearStudentCaches();
       navigateToEntry();
       setUserData(null);
+      setProfileLoaded(false);
+      setProfileExists(false);
       setSelectionUserId(null);
       setEntryMessage('');
       setEntryState('register');
@@ -558,6 +584,24 @@ function AppEntry({ onReady }) {
           />
           <span className="text-sm font-semibold">Tarixiy yuklanmoqda...</span>
         </div>
+      </main>
+    );
+  }
+  if (entryState === 'error') {
+    return (
+      <main className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-[#F8FAFC] px-4 text-center text-[#1E293B]">
+        <p role="alert" className="text-sm font-semibold">{entryMessage}</p>
+        <button
+          type="button"
+          onClick={() => {
+            setEntryMessage('');
+            setEntryState('checking');
+            setRetryAttempt((attempt) => attempt + 1);
+          }}
+          className="rounded-xl bg-[#E8B84B] px-5 py-3 text-sm font-bold text-[#0F172A] active:scale-95"
+        >
+          Qayta urinish
+        </button>
       </main>
     );
   }
@@ -617,13 +661,24 @@ function AppEntry({ onReady }) {
     );
   }
 
-  return <MainApp
-    userData={userData || userDataFromProfile(null)}
-    onLogout={handleLogout}
-  />;
+  return (
+    <MainApp
+      userData={userData || userDataFromProfile(null)}
+      profileLoaded={profileLoaded}
+      profileExists={profileExists}
+      splashComplete={splashComplete}
+      onLogout={handleLogout}
+    />
+  );
 }
 
-function MainApp({ userData: initialUserData, onLogout }) {
+function MainApp({
+  userData: initialUserData,
+  profileLoaded,
+  profileExists,
+  splashComplete,
+  onLogout,
+}) {
   const [activeTab, setActiveTab] = useState('home');
   const [homeSubPage, setHomeSubPage] = useState(null);
   const [activityPath, setActivityPath] = useState(() => (
@@ -644,7 +699,7 @@ function MainApp({ userData: initialUserData, onLogout }) {
     loading: true,
     error: '',
   });
-  const [isUsernameSheetOpen, setIsUsernameSheetOpen] = useState(!initialUserData?.username);
+  const [usernameSheetDismissed, setUsernameSheetDismissed] = useState(false);
   const [setupName, setSetupName] = useState(
     initialUserData?.fullName ? String(initialUserData.fullName).split(' ')[0] : '',
   );
@@ -654,12 +709,24 @@ function MainApp({ userData: initialUserData, onLogout }) {
   const [usernameSaveError, setUsernameSaveError] = useState('');
   const [isSavingUsername, setIsSavingUsername] = useState(false);
   const usernameCheckRef = useRef(0);
+  const isUsernameSheetOpen = splashComplete
+    && profileLoaded
+    && profileExists
+    && activeTab === 'home'
+    && !homeSubPage
+    && !activityPath
+    && !quizPath
+    && !userData?.username
+    && !usernameSheetDismissed;
 
   useEffect(() => {
-    if (!userData?.username) {
-      setIsUsernameSheetOpen(true);
-    }
-  }, [userData?.username]);
+    if (!isUsernameSheetOpen) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [isUsernameSheetOpen]);
 
   useEffect(() => {
     if (!isUsernameSheetOpen) return undefined;
@@ -725,7 +792,7 @@ function MainApp({ userData: initialUserData, onLogout }) {
           || name,
         username: savedUsername,
       }));
-      setIsUsernameSheetOpen(false);
+      setUsernameSheetDismissed(true);
     } catch (error) {
       const message = String(error?.message || '');
       setUsernameSaveError(

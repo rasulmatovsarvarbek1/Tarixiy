@@ -10,6 +10,7 @@ import {
   testTugat,
   kunlikTestHolati,
   imtihonHolati,
+  clearExamStatusCache,
 } from '../services/quizService';
 import { refreshHolat } from '../lib/faollik';
 import QuizDrakoBlink from '../components/QuizDrakoBlink';
@@ -65,6 +66,7 @@ export default function QuizPage({
       refreshXp();
       if (data.tugadi) {
         clearQuizSession();
+        if (tur === 'imtihon') clearExamStatusCache();
         setResult(data.natija);
         setSessionId(null);
       }
@@ -112,6 +114,7 @@ export default function QuizPage({
         if (!activeRequest) return;
         if (data?.ok && data.tugadi) {
           clearQuizSession();
+          if (tur === 'imtihon') clearExamStatusCache();
           setSessionId(null);
           setResult(data.natija);
           setScreen('result');
@@ -192,6 +195,7 @@ export default function QuizPage({
         return;
       }
       if (data.tugadi) {
+        if (tur === 'imtihon') clearExamStatusCache();
         setResult(data.natija);
         setScreen('result');
         refreshXp();

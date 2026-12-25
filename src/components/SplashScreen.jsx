@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 const WORD = "Tarixiy";
 const FIRST = WORD[0];
@@ -74,7 +74,18 @@ export default function SplashScreen({ onDone, canFinish = true, holdMs = 2500, 
   const [holdElapsed, setHoldElapsed] = useState(false);
   const leaving = holdElapsed && canFinish;
   const doneRef = useRef(onDone);
-  doneRef.current = onDone;
+  const completedRef = useRef(false);
+
+  useEffect(() => {
+    doneRef.current = onDone;
+  }, [onDone]);
+
+  const finish = useCallback(() => {
+    if (completedRef.current) return;
+    completedRef.current = true;
+    document.documentElement.style.removeProperty("background");
+    doneRef.current?.();
+  }, []);
 
   useEffect(() => {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -85,12 +96,14 @@ export default function SplashScreen({ onDone, canFinish = true, holdMs = 2500, 
 
   useEffect(() => {
     if (!leaving) return undefined;
-    const timer = setTimeout(() => {
-      document.documentElement.style.removeProperty("background");
-      doneRef.current?.();
-    }, exitMs);
+    const timer = setTimeout(finish, exitMs);
     return () => clearTimeout(timer);
-  }, [leaving, exitMs]);
+  }, [leaving, exitMs, finish]);
+
+  useEffect(() => {
+    const fallbackTimer = setTimeout(finish, 12000);
+    return () => clearTimeout(fallbackTimer);
+  }, [finish]);
 
   return (
     <div

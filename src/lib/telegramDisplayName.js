@@ -60,5 +60,5 @@ export function getTelegramDisplayName(profile, user = null) {
     if (name) return name;
   }
 
-  return "O'quvchi";
+  return '';
 }

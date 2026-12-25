@@ -1,6 +1,41 @@
 import { requireSupabase } from '../lib/supabase';
 
 const SESSION_KEY = 'tarixiy:quiz-session';
+const EXAM_STATUS_CONCURRENCY = 4;
+const examStatusCache = new Map();
+const examStatusRequests = new Map();
+const examStatusQueue = [];
+let activeExamStatusRequests = 0;
+let examStatusGeneration = 0;
+
+function runExamStatusQueue() {
+  while (activeExamStatusRequests < EXAM_STATUS_CONCURRENCY && examStatusQueue.length) {
+    const request = examStatusQueue.shift();
+    activeExamStatusRequests += 1;
+    Promise.resolve()
+      .then(() => request.client.rpc('imtihon_holati', { p_level_id: request.levelId }))
+      .then(({ data, error }) => {
+        if (error) throw error;
+        if (request.generation === examStatusGeneration) {
+          examStatusCache.set(request.cacheKey, { data });
+        }
+        request.resolve(data);
+      })
+      .catch((error) => {
+        if (request.generation === examStatusGeneration) {
+          examStatusCache.set(request.cacheKey, { error });
+        }
+        request.reject(error);
+      })
+      .finally(() => {
+        activeExamStatusRequests -= 1;
+        if (examStatusRequests.get(request.requestKey) === request.promise) {
+          examStatusRequests.delete(request.requestKey);
+        }
+        runExamStatusQueue();
+      });
+  }
+}
 
 export function getStoredQuizSession() {
   try {
@@ -51,7 +86,54 @@ export function testTugat(sessiyaId) {
 }
 
 export function imtihonHolati(levelId) {
-  return rpc('imtihon_holati', { p_level_id: levelId });
+  return (async () => {
+    const client = requireSupabase();
+    const { data: sessionData, error: sessionError } = await client.auth.getSession();
+    if (sessionError) throw sessionError;
+
+    const generation = examStatusGeneration;
+    const userId = sessionData.session?.user?.id || 'anonymous';
+    const cacheKey = `${generation}:${userId}:${levelId}`;
+    const cached = examStatusCache.get(cacheKey);
+    if (cached) {
+      if (cached.error) throw cached.error;
+      return cached.data;
+    }
+
+    const existingRequest = examStatusRequests.get(cacheKey);
+    if (existingRequest) return existingRequest;
+
+    let resolveRequest;
+    let rejectRequest;
+    const promise = new Promise((resolve, reject) => {
+      resolveRequest = resolve;
+      rejectRequest = reject;
+    });
+    examStatusRequests.set(cacheKey, promise);
+    examStatusQueue.push({
+      client,
+      levelId,
+      generation,
+      cacheKey,
+      requestKey: cacheKey,
+      promise,
+      resolve: resolveRequest,
+      reject: rejectRequest,
+    });
+    runExamStatusQueue();
+    return promise;
+  })();
+}
+
+export function clearExamStatusCache() {
+  examStatusGeneration += 1;
+  examStatusCache.clear();
+  examStatusQueue.splice(0).forEach((request) => {
+    if (examStatusRequests.get(request.requestKey) === request.promise) {
+      examStatusRequests.delete(request.requestKey);
+    }
+    request.resolve(null);
+  });
 }
 
 export function kunlikTestHolati() {

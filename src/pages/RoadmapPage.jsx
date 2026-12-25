@@ -151,6 +151,10 @@ export default function RoadmapPage({ onNavigate, onLevelOpenChange, resumeActio
       })),
     [levels],
   );
+  const examStatusLevelIds = useMemo(
+    () => [...new Set(roadmapLevels.slice(0, -1).map((level) => level.id))],
+    [roadmapLevels],
+  );
 
   useEffect(() => {
     const syncCache = () => {
@@ -174,18 +178,23 @@ export default function RoadmapPage({ onNavigate, onLevelOpenChange, resumeActio
   const [passedLevelIds, setPassedLevelIds] = useState([]);
 
   useEffect(() => {
-    if (!roadmapLevels.length) return;
+    if (!examStatusLevelIds.length) return undefined;
     let active = true;
-    Promise.all(roadmapLevels.map(async (level) => {
+    let hasLoggedStatusError = false;
+    Promise.all(examStatusLevelIds.map(async (levelId) => {
       try {
-        const status = await imtihonHolati(level.id);
-        return status?.ok && status.otgan ? String(level.id) : null;
-      } catch {
+        const status = await imtihonHolati(levelId);
+        return status?.ok && status.otgan ? String(levelId) : null;
+      } catch (error) {
+        if (!hasLoggedStatusError) {
+          hasLoggedStatusError = true;
+          console.error('Level imtihon holatini yuklab bo‘lmadi:', error);
+        }
         return null;
       }
     })).then((ids) => active && setPassedLevelIds(ids.filter(Boolean)));
     return () => { active = false; };
-  }, [roadmapLevels]);
+  }, [examStatusLevelIds]);
 
   const getPrevLevelName = useCallback((progressionId) => {
     const previous = roadmapLevels.find((level) => level.progressionId === progressionId - 1);
