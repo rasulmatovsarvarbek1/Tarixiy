@@ -35,7 +35,6 @@ import ShopPage from './ShopPage';
 import BilimdonlarPage from './BilimdonlarPage';
 import RankingPage from './RankingPage';
 import { useLanguage } from '../lib/language';
-import { getFaollikSnapshot, subscribeToFaollik } from '../lib/faollik';
 import {
   getCachedHighlights,
   getHighlightsSnapshot,
@@ -114,8 +113,6 @@ export default function HomePage({
   onNavigateTab,
   activeSubPage: externalSubPage,
   setActiveSubPage: setExternalSubPage,
-  userCoins = 16,
-  setUserCoins,
   profileBackgroundState,
   onBackgroundPurchased,
   onNavigatePremium,
@@ -123,11 +120,6 @@ export default function HomePage({
   onNavigateQuiz,
 }) {
   const { t } = useLanguage();
-  const activitySnapshot = useSyncExternalStore(
-    subscribeToFaollik,
-    getFaollikSnapshot,
-    getFaollikSnapshot,
-  );
   const [localSubPage, setLocalSubPage] = useState(null);
   const activeSubPage = externalSubPage !== undefined ? externalSubPage : localSubPage;
   const setActiveSubPage = (val) => {
@@ -729,8 +721,6 @@ export default function HomePage({
     return (
       <ShopPage
         userData={userData}
-        userCoins={userCoins}
-        onUpdateCoins={setUserCoins}
         profileBackgroundState={profileBackgroundState}
         onBackgroundPurchased={onBackgroundPurchased}
         onBack={() => setActiveSubPage(null)}

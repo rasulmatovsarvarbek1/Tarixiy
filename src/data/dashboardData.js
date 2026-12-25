@@ -3,7 +3,6 @@ export const dashboardData = {
   classLevel: '7-sinf',
   courseType: 'Full Tarix',
   streak: 7,
-  xp: 340,
   rank: 15,
   todayLesson: "1-Bo'lim: Qadimgi davr",
   examDaysLeft: 2,

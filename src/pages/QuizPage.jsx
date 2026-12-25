@@ -44,8 +44,13 @@ export default function QuizPage({
   const [examStatus, setExamStatus] = useState(null);
   const stoppedRef = useRef(false);
 
-  const refreshXp = useCallback(() => {
-    void refreshHolat().catch(() => {});
+  const refreshXp = useCallback(async () => {
+    try {
+      await refreshHolat();
+    } catch (error) {
+      console.error('Testdan keyin hisob holatini yangilab bo‘lmadi:', error);
+      setError('XP holatini yangilab bo‘lmadi. Internetni tekshirib qayta urinib ko‘ring.');
+    }
   }, []);
 
   const submitAnswer = useCallback(async (variant) => {
@@ -63,7 +68,7 @@ export default function QuizPage({
         return;
       }
       setAnswerResult(data);
-      refreshXp();
+      void refreshXp();
       if (data.tugadi) {
         clearQuizSession();
         if (tur === 'imtihon') clearExamStatusCache();
@@ -85,11 +90,12 @@ export default function QuizPage({
     } catch {
       // Foydalanuvchi xabari asosiy holatda saqlanadi.
     }
+    void refreshXp();
     clearQuizSession();
     setSessionId(null);
     setResult({ bekor: true });
     setScreen('stopped');
-  }, [sessionId]);
+  }, [sessionId, refreshXp]);
 
   useEffect(() => {
     let activeRequest = true;
@@ -248,6 +254,7 @@ export default function QuizPage({
       setLoading(true);
       try {
         await testTugat(sessionId);
+        void refreshXp();
       } catch {
         setError('Testdan chiqib bo‘lmadi. Qayta urinib ko‘ring.');
         setLoading(false);

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -21,16 +21,15 @@ function TangaCoinIcon({ size = 18, className = '' }) {
 }
 import {
   dismissCompletionNotice,
-  getFaollikSnapshot,
   getHolat,
   getMuzPaketlari,
   getOyFaolligi,
   refreshFaollikForRetry,
-  subscribeToFaollik,
   sotibOlMuz,
 } from '../lib/faollik';
+import { useAccountStats } from '../lib/useAccountStats';
+import AccountValue from '../components/AccountValue';
 
-const DAILY_GOAL_SECONDS = 15 * 60;
 const ITEM_WIDTH = 48;
 const GAP = 8;
 const SLOT = ITEM_WIDTH + GAP;
@@ -61,12 +60,23 @@ function getMonthKey(date) {
 }
 
 function isGoalCompleted(row) {
-  return Number(row?.soniya) >= DAILY_GOAL_SECONDS;
+  return row?.reja_bajarildi === true;
+}
+
+function getFiniteNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
 }
 
 function formatTime(seconds) {
-  const remaining = Math.max(0, seconds);
+  const remaining = Math.max(0, Math.floor(seconds));
   return `${String(Math.floor(remaining / 60)).padStart(2, '0')}:${String(remaining % 60).padStart(2, '0')}`;
+}
+
+function formatMinutes(seconds) {
+  return new Intl.NumberFormat('uz-UZ', { maximumFractionDigits: 2 }).format(seconds / 60);
 }
 
 function monthNumber(year, month) {
@@ -401,7 +411,7 @@ function ArcDaysRow({ days, todayIndex }) {
 }
 
 export default function FaollikPage({ route, onNavigate, onContinueReading }) {
-  const snapshot = useSyncExternalStore(subscribeToFaollik, getFaollikSnapshot, getFaollikSnapshot);
+  const { snapshot, tanga: balance, loading: statsLoading } = useAccountStats();
   const isCalendar = route === '/faollik/kalendar';
   const today = snapshot.holat?.bugun?.sana || getTashkentDate();
   const [selectedMonth, setSelectedMonth] = useState(() => monthParts(today));
@@ -484,15 +494,33 @@ export default function FaollikPage({ route, onNavigate, onContinueReading }) {
 
   const holat = snapshot.holat;
   const bugun = holat?.bugun;
-  const goal = DAILY_GOAL_SECONDS;
-  const seconds = Math.max(0, Number(bugun?.soniya) || 0);
-  const done = seconds >= goal;
-  const reward = bugun?.mukofot_tanga ?? 20;
-  const progress = done ? 1 : Math.min(seconds / goal, 1);
+  const goalSeconds = getFiniteNumber(bugun?.maqsad_soniya);
+  const elapsedSeconds = getFiniteNumber(bugun?.soniya);
+  const reward = getFiniteNumber(bugun?.mukofot_tanga);
+  const hasTodayStatus = typeof bugun?.bajarildi === 'boolean';
+  const hasPlanData = goalSeconds !== null
+    && goalSeconds >= 0
+    && elapsedSeconds !== null
+    && reward !== null
+    && reward >= 0
+    && hasTodayStatus;
+  const planLoading = statsLoading;
+  const planError = snapshot.error
+    || (holat && !hasPlanData ? 'Bugungi reja ma’lumotlari noto‘g‘ri formatda qaytdi.' : '');
+  const remainingSeconds = hasPlanData
+    ? Math.max(0, goalSeconds - elapsedSeconds)
+    : null;
+  const done = bugun?.bajarildi === true;
+  const progress = hasPlanData
+    ? done
+      ? 1
+      : goalSeconds > 0
+        ? Math.min(Math.max(elapsedSeconds / goalSeconds, 0), 1)
+        : 0
+    : 0;
   const radius = 52;
   const circumference = 2 * Math.PI * radius;
   const streak = Number(holat?.joriy_streak) || 0;
-  const balance = Number(holat?.tanga) || 0;
   const iceCount = Number(holat?.muz) || 0;
   const packageList = snapshot.paketlar || [];
   const icePackages = packageList.length
@@ -508,16 +536,18 @@ export default function FaollikPage({ route, onNavigate, onContinueReading }) {
   const canGoForward = monthNumber(selectedMonth.year, selectedMonth.month)
     < monthNumber(todayMonth.year, todayMonth.month);
   const monthDayCount = new Date(selectedMonth.year, selectedMonth.month, 0).getDate();
-  const rowByDate = useMemo(
-    () => {
-      const rows = new Map(monthRows.map((row) => [row.sana, row]));
-      if (currentMonthKey === getMonthKey(today)) {
-        rows.set(today, { ...rows.get(today), sana: today, soniya: seconds });
+  const rowByDate = useMemo(() => {
+    const rows = new Map(monthRows.map((row) => [row.sana, row]));
+    if (currentMonthKey === getMonthKey(today)) {
+      const todayRow = { ...rows.get(today), sana: today };
+      if (hasTodayStatus) {
+        if (elapsedSeconds !== null) todayRow.soniya = elapsedSeconds;
+        todayRow.reja_bajarildi = done;
       }
-      return rows;
-    },
-    [monthRows, currentMonthKey, today, seconds],
-  );
+      rows.set(today, todayRow);
+    }
+    return rows;
+  }, [monthRows, currentMonthKey, today, elapsedSeconds, done, hasTodayStatus]);
   const completedDays = useMemo(
     () => [...rowByDate.values()].filter(isGoalCompleted).length,
     [rowByDate],
@@ -528,9 +558,11 @@ export default function FaollikPage({ route, onNavigate, onContinueReading }) {
   );
   const arcDays = useMemo(() => {
     return allDates.map((date, index) => {
-      const row = date === today
-        ? { ...weekRowByDate.get(date), soniya: seconds }
-        : weekRowByDate.get(date);
+      const row = { ...weekRowByDate.get(date) };
+      if (date === today && hasTodayStatus) {
+        if (elapsedSeconds !== null) row.soniya = elapsedSeconds;
+        row.reja_bajarildi = done;
+      }
       const d = new Date(`${date}T00:00:00Z`);
       const weekday = UZ_WEEKDAYS[d.getUTCDay()];
       const day = Number(date.slice(-2));
@@ -546,7 +578,7 @@ export default function FaollikPage({ route, onNavigate, onContinueReading }) {
         index,
       };
     });
-  }, [allDates, today, seconds, weekRowByDate]);
+  }, [allDates, today, elapsedSeconds, done, hasTodayStatus, weekRowByDate]);
   const todayIndex = 180;
 
   const retry = async () => {
@@ -623,14 +655,20 @@ export default function FaollikPage({ route, onNavigate, onContinueReading }) {
 
         <div className="flex items-center gap-1.5 bg-[#FBF7F2] border border-[#EEE6DB] rounded-full px-2.5 py-1.5 shadow-sm shrink-0">
           <TangaCoinIcon size={18} />
-          <span className="text-[13px] font-black text-[#1E293B]">{balance}</span>
+          <AccountValue
+            value={balance?.toLocaleString()}
+            loading={statsLoading}
+            className="text-[13px] font-black text-[#1E293B]"
+            skeletonClassName="h-3 w-8"
+            loadingLabel="Tanga yuklanmoqda"
+          />
         </div>
       </header>
 
       <>
-        {snapshot.error && (
+        {planError && (
           <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700" role="alert">
-            <p>{snapshot.error}</p>
+            <p>{planError}</p>
             <button type="button" onClick={retry} className="mt-2 font-bold underline">
               Qayta urinish
             </button>
@@ -731,12 +769,23 @@ export default function FaollikPage({ route, onNavigate, onContinueReading }) {
                     </svg>
                     <div className="relative z-10 flex flex-col items-center text-center">
                       <span className="text-[11px] font-semibold text-[#9A9A9A]">Bugungi reja</span>
-                      <span className="mt-1 text-2xl font-extrabold tabular-nums">
-                        {done ? '00:00' : formatTime(goal - seconds)}
-                      </span>
+                      {planLoading ? (
+                        <span
+                          aria-label="Yuklanmoqda"
+                          className="mt-2 h-7 w-16 animate-pulse rounded bg-[#E2E8F0]"
+                        />
+                      ) : (
+                        <span className="mt-1 text-2xl font-extrabold tabular-nums">
+                          {hasPlanData ? formatTime(remainingSeconds) : '--:--'}
+                        </span>
+                      )}
                       <span className={`mt-1 inline-flex items-center gap-1 text-xs font-bold ${done ? 'text-[#4CAF50]' : 'text-[#B88716]'}`}>
                         <TangaCoinIcon size={15} />
-                        {reward}
+                        {planLoading
+                          ? <span aria-hidden="true" className="h-3 w-8 animate-pulse rounded bg-[#E2E8F0]" />
+                          : hasPlanData
+                            ? reward.toLocaleString()
+                            : '—'}
                       </span>
                     </div>
                   </div>
@@ -772,7 +821,11 @@ export default function FaollikPage({ route, onNavigate, onContinueReading }) {
                           </button>
                         </div>
                         <p className="text-xs leading-relaxed text-[#64748B]">
-                          Har kuni kamida 15 daqiqa dars qiling va 20 tanga oling. 15 daqiqaga yetgan kunlaringiz kalendarda yashil bo‘lib belgilanadi.
+                          {planLoading
+                            ? 'Bugungi reja ma’lumotlari yuklanmoqda.'
+                            : hasPlanData
+                              ? `Har kuni kamida ${formatMinutes(goalSeconds)} daqiqa dars qiling va ${reward.toLocaleString()} tanga oling. Rejaga yetgan kunlaringiz kalendarda yashil bo‘lib belgilanadi.`
+                              : 'Bugungi reja ma’lumotlari mavjud emas.'}
                         </p>
                       </div>
                     )}
@@ -817,7 +870,15 @@ export default function FaollikPage({ route, onNavigate, onContinueReading }) {
                   </div>
                   <div className="rounded-2xl border border-[#EEE6DB] bg-[#FBF7F2] p-3.5">
                     <TangaCoinIcon size={22} />
-                    <p className="mt-2 text-xl font-extrabold">{balance}</p>
+                    <p className="mt-2 text-xl font-extrabold">
+                      <AccountValue
+                        value={balance?.toLocaleString()}
+                        loading={statsLoading}
+                        className="text-xl font-extrabold"
+                        skeletonClassName="h-5 w-12"
+                        loadingLabel="Tanga yuklanmoqda"
+                      />
+                    </p>
                     <p className="text-xs text-[#9A9A9A]">Tanga bor</p>
                   </div>
                 </div>
@@ -881,7 +942,7 @@ export default function FaollikPage({ route, onNavigate, onContinueReading }) {
               {selectedPackage.soni} ta muz, {selectedPackage.narx} tanga. Sotib olasizmi?
             </p>
             {purchaseError && <p role="alert" className="mt-3 text-sm text-red-700">{purchaseError}</p>}
-            {balance !== undefined && balance < selectedPackage.narx && (
+            {balance !== null && balance < selectedPackage.narx && (
               <p className="mt-2 text-xs font-semibold text-red-600">Tanga yetarli emas</p>
             )}
             <div className="mt-5 flex gap-2">
@@ -894,7 +955,7 @@ export default function FaollikPage({ route, onNavigate, onContinueReading }) {
               </button>
               <button
                 type="button"
-                disabled={purchasePending || balance === undefined || balance < selectedPackage.narx}
+                disabled={purchasePending || balance === null || balance < selectedPackage.narx}
                 onClick={confirmPurchase}
                 className="flex-1 rounded-xl bg-[#E8B84B] py-3 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-40"
               >

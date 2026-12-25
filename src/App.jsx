@@ -19,7 +19,7 @@ import {
 } from './lib/username';
 import { getTelegramDisplayName } from './lib/telegramDisplayName';
 import FaollikPage from './pages/FaollikPage';
-import { preloadFaollikForSession, subscribeToFaollik, getFaollikSnapshot } from './lib/faollik';
+import { preloadFaollikForSession } from './lib/faollik';
 import SplashScreen from './components/SplashScreen';
 import {
   getLoadDiagnosticsSnapshot,
@@ -801,9 +801,6 @@ function MainApp({
   const activityPathRef = useRef(activityPath);
   const resumeReaderRef = useRef(null);
   const [profileSubPage, setProfileSubPage] = useState('main');
-  const faollikSnapshot = useSyncExternalStore(subscribeToFaollik, getFaollikSnapshot, getFaollikSnapshot);
-  const [userCoins, setUserCoins] = useState(16);
-  const currentCoins = faollikSnapshot.holat?.tanga !== undefined ? Number(faollikSnapshot.holat.tanga) : userCoins;
   const [userData, setUserData] = useState(initialUserData);
   const [appTheme, setAppTheme] = useState(getInitialAppTheme);
   const [profileBackgroundState, setProfileBackgroundState] = useState({
@@ -1111,8 +1108,6 @@ function MainApp({
                   onNavigateTab={handleTabChange}
                   activeSubPage={homeSubPage}
                   setActiveSubPage={setHomeSubPage}
-                  userCoins={currentCoins}
-                  setUserCoins={setUserCoins}
                   profileBackgroundState={profileBackgroundState}
                   onBackgroundPurchased={handleBackgroundPurchased}
                   onNavigateActivity={navigateActivity}

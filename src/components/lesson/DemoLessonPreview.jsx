@@ -224,7 +224,7 @@ export default function DemoLessonPreview({ onBackToRegister }) {
               </span>
               <span className="text-xs text-emerald-400 font-medium flex items-center space-x-1">
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>+20 XP</span>
+                <span>XP</span>
               </span>
             </div>
 

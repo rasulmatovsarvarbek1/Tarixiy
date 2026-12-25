@@ -39,7 +39,7 @@ const onboardingPages = [
     description: 'Streak yig‘, medallar och va reytingda yuqoriga chiq.',
     chips: [
       { text: '🔥 7 kunlik streak', position: 'left' },
-      { text: '⭐ +50 XP', position: 'right' },
+      { text: '⭐ XP', position: 'right' },
     ],
     animation: 'win',
   },

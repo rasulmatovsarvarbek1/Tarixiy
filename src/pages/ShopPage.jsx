@@ -15,6 +15,8 @@ import { purchaseProfileBackground } from '../lib/profileBackgrounds';
 import '../styles/giftAnimations.css';
 import { useLanguage } from '../lib/language';
 import { refreshHolat } from '../lib/faollik';
+import { useAccountStats } from '../lib/useAccountStats';
+import AccountValue from '../components/AccountValue';
 
 function GoldCoin({ size = 18, className = '' }) {
   return (
@@ -33,20 +35,18 @@ function GoldCoin({ size = 18, className = '' }) {
 
 export default function ShopPage({
   userData,
-  userCoins = 16,
   onBack,
   onNavigateToLessons,
   onNavigateToReferral,
-  onUpdateCoins,
   onBackgroundPurchased,
   profileBackgroundState = { ownedIds: [], loading: false, error: '' },
 }) {
   const { t } = useLanguage();
+  const { tanga, loading: statsLoading } = useAccountStats();
   const [activeCategory, setActiveCategory] = useState('gifts');
   const [selectedGift, setSelectedGift] = useState(null);
   const [purchaseStatus, setPurchaseStatus] = useState(null);
   const [tappedId, setTappedId] = useState(null);
-  const [purchasedId, setPurchasedId] = useState(null);
   const [selectedBackground, setSelectedBackground] = useState(null);
   const [backgroundPurchaseStatus, setBackgroundPurchaseStatus] = useState(null);
   const [backgroundPurchaseBusy, setBackgroundPurchaseBusy] = useState(false);
@@ -71,19 +71,8 @@ export default function ShopPage({
   };
 
   const handleBuy = (gift) => {
-    if (!gift) return;
-    if (userCoins >= gift.price) {
-      onUpdateCoins?.(userCoins - gift.price);
-      setPurchasedId(gift.id);
-      setPurchaseStatus('success');
-      setTimeout(() => setPurchasedId(null), 1100);
-      setTimeout(() => {
-        setSelectedGift(null);
-        setPurchaseStatus(null);
-      }, 1800);
-    } else {
-      setPurchaseStatus('insufficient');
-    }
+    if (!gift || statsLoading || tanga === null) return;
+    setPurchaseStatus(tanga < gift.price ? 'insufficient' : 'unavailable');
   };
 
   const handleCloseModal = () => {
@@ -105,11 +94,11 @@ export default function ShopPage({
 
   const isBackgroundNotEnough = selectedBackground
     ? !profileBackgroundState.ownedIds.includes(selectedBackground.id)
-      && (backgroundInsufficient || userCoins < selectedBackground.price)
+      && (backgroundInsufficient || (tanga !== null && tanga < selectedBackground.price))
     : false;
 
   const handleBuyBackground = async (background) => {
-    if (!background || backgroundPurchaseBusy) return;
+    if (!background || backgroundPurchaseBusy || statsLoading || tanga === null) return;
     setBackgroundPurchaseBusy(true);
     setBackgroundPurchaseStatus(null);
     setBackgroundInsufficient(false);
@@ -117,7 +106,7 @@ export default function ShopPage({
       const state = await purchaseProfileBackground(background.id);
       onBackgroundPurchased?.(state);
       setBackgroundPurchaseStatus('success');
-      void refreshHolat().catch((error) => {
+      await refreshHolat().catch((error) => {
         console.error('Fon xarididan keyin tangalar yangilanmadi:', error);
       });
       setTimeout(() => {
@@ -128,7 +117,7 @@ export default function ShopPage({
       console.error('Profil fonini sotib olib bo‘lmadi:', error);
       if (/tanga.*yetarli|yetarli.*tanga|insufficient|not enough/i.test(error?.message || '')) {
         setBackgroundInsufficient(true);
-        void refreshHolat().catch((refreshError) => {
+        await refreshHolat().catch((refreshError) => {
           console.error('Tanga miqdorini yangilab bo‘lmadi:', refreshError);
         });
       } else {
@@ -141,12 +130,18 @@ export default function ShopPage({
 
   // Har bir rasm uchun qaysi animatsiya class ishlatilishini aniqlash
   const getImgClass = (gift) => {
-    if (purchasedId === gift.id) return 'anim-purchased';
     if (tappedId === gift.id) return 'anim-tap-active';
     return gift.animClass || '';
   };
 
-  const isNotEnough = selectedGift ? userCoins < selectedGift.price : false;
+  const isNotEnough = selectedGift
+    ? tanga !== null && tanga < selectedGift.price
+    : false;
+  const giftPurchaseUnavailable = selectedGift
+    && !statsLoading
+    && tanga !== null
+    && tanga >= selectedGift.price
+    && purchaseStatus === 'unavailable';
 
   return (
     <div className="w-full max-w-md mx-auto min-h-screen bg-white text-[#1E293B] flex flex-col select-none pb-12 relative">
@@ -164,9 +159,13 @@ export default function ShopPage({
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FFFBEB] border border-[#FDE68A] shadow-sm">
             <GoldCoin size={20} />
-            <span className="font-extrabold text-[#92400E] text-sm tracking-tight">
-              {userCoins}
-            </span>
+            <AccountValue
+              value={tanga?.toLocaleString()}
+              loading={statsLoading}
+              className="font-extrabold text-[#92400E] text-sm tracking-tight"
+              skeletonClassName="h-3 w-8 bg-[#FDE68A]"
+              loadingLabel={t('Tanga yuklanmoqda')}
+            />
           </div>
           <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#3B82F6] to-[#1E40AF] border border-[#BFDBFE] flex items-center justify-center text-white font-bold text-xs shadow-sm">
             {getInitials(userData?.fullName || 'Jasur')}
@@ -348,8 +347,7 @@ export default function ShopPage({
               <img
                 src={selectedGift.image}
                 alt={t('Hadya')}
-                className={`w-full h-full object-contain drop-shadow-xl ${purchasedId === selectedGift.id ? 'anim-purchased' : (selectedGift.animClass || '')
-                  }`}
+                className={`w-full h-full object-contain drop-shadow-xl ${selectedGift.animClass || ''}`}
                 style={{ animationDelay: selectedGift.animDelay || '0s' }}
               />
             </div>
@@ -358,14 +356,6 @@ export default function ShopPage({
             <p className="text-xs text-[#64748B] font-medium text-center mt-1 px-4 leading-relaxed">
               {t('Bu hadyani sahifangizda namoyish qiling')}
             </p>
-
-            {/* Status: Muvaffaqiyatli sotib olindi */}
-            {purchaseStatus === 'success' && (
-              <div className="w-full mt-3 p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center justify-center gap-2">
-                <Check className="w-4 h-4 text-emerald-600" />
-                <span>{t('Hadya muvaffaqiyatli sotib olindi!')}</span>
-              </div>
-            )}
 
             {/* Status: Tanga yetarli emas */}
             {isNotEnough && (
@@ -377,6 +367,11 @@ export default function ShopPage({
                 <p className="text-[11.5px] text-amber-700/90 font-medium">
                   {t('Tanga to‘plash uchun darslikni ko‘rishingiz mumkin')}
                 </p>
+              </div>
+            )}
+            {giftPurchaseUnavailable && (
+              <div role="alert" className="w-full mt-3 p-3 rounded-2xl bg-amber-50 border border-amber-200/90 text-amber-900 text-xs font-semibold text-center">
+                {t('Hadya xaridi serverga ulanmaguncha vaqtincha yopiq.')}
               </div>
             )}
 
@@ -398,14 +393,20 @@ export default function ShopPage({
                 <button
                   type="button"
                   onClick={() => handleBuy(selectedGift)}
-                  disabled={purchaseStatus === 'success'}
-                  className="w-full py-4 rounded-2xl text-white font-black text-base shadow-lg transition flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] bg-[#3B82F6] hover:bg-[#2563EB]"
+                  disabled={statsLoading || tanga === null || giftPurchaseUnavailable}
+                  className="w-full py-4 rounded-2xl text-white font-black text-base shadow-lg transition flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] bg-[#3B82F6] hover:bg-[#2563EB] disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  <span>{t('Hadya sotib olish:')}</span>
-                  <span className="flex items-center gap-1 bg-white/20 px-2.5 py-0.5 rounded-full text-sm font-black">
-                    <GoldCoin size={16} className="shadow-[inset_0_2px_3px_rgba(255,255,255,0.8)]" />
-                    {selectedGift.price.toLocaleString()}
-                  </span>
+                  {giftPurchaseUnavailable ? (
+                    <span>{t('Hozircha xarid qilib bo‘lmaydi')}</span>
+                  ) : (
+                    <>
+                      <span>{t('Hadya sotib olish:')}</span>
+                      <span className="flex items-center gap-1 bg-white/20 px-2.5 py-0.5 rounded-full text-sm font-black">
+                        <GoldCoin size={16} className="shadow-[inset_0_2px_3px_rgba(255,255,255,0.8)]" />
+                        {selectedGift.price.toLocaleString()}
+                      </span>
+                    </>
+                  )}
                 </button>
               )}
             </div>
@@ -499,7 +500,7 @@ export default function ShopPage({
                 <button
                   type="button"
                   onClick={() => handleBuyBackground(selectedBackground)}
-                  disabled={backgroundPurchaseBusy || backgroundPurchaseStatus === 'success'}
+                  disabled={statsLoading || tanga === null || backgroundPurchaseBusy || backgroundPurchaseStatus === 'success'}
                   className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#3B82F6] py-4 text-base font-black text-white shadow-lg transition hover:bg-[#2563EB] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <span>{backgroundPurchaseBusy ? t('Saqlanmoqda...') : t('Fon sotib olish:')}</span>

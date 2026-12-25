@@ -5,6 +5,7 @@ const oyKeshi = new Map();
 let snapshot = {
   authenticated: null,
   holat: null,
+  holatLoading: false,
   paketlar: null,
   error: '',
   completionNotice: null,
@@ -14,6 +15,7 @@ let userId = null;
 let initialLoadAttempted = false;
 let initialLoadPromise = null;
 let holatLoadPromise = null;
+let pendingHolatRefresh = null;
 let packageLoadPromise = null;
 const oySorovlari = new Map();
 let hiddenAt = null;
@@ -30,8 +32,9 @@ function clearUserData() {
   oyKeshi.clear();
   oySorovlari.clear();
   holatLoadPromise = null;
+  pendingHolatRefresh = null;
   lastCompletionNoticeDate = null;
-  publish({ holat: null, error: '', completionNotice: null });
+  publish({ holat: null, holatLoading: false, error: '', completionNotice: null });
 }
 
 function normalizeRpcData(data) {
@@ -118,18 +121,18 @@ function handleHolat(holat, newCompletion = false) {
     lastCompletionNoticeDate = completionDate;
     completionNotice = { date: completionDate, reward: holat.bugun?.mukofot_tanga ?? 0 };
   }
-  publish({ holat, error: '', completionNotice });
+  publish({ holat, holatLoading: false, error: '', completionNotice });
   return holat;
 }
 
 async function fetchHolat(client) {
   const requestUserId = userId;
   const { data, error } = await client.rpc('holat_olish');
+  ensureSameUser(requestUserId);
   if (error) {
-    publish({ error: error.message });
+    publish({ error: error.message, holatLoading: false });
     throw error;
   }
-  ensureSameUser(requestUserId);
   return handleHolat(normalizeRpcData(data));
 }
 
@@ -144,11 +147,27 @@ export function getFaollikSnapshot() {
 
 function loadHolat(forceRefresh) {
   if (holatLoadPromise) return holatLoadPromise;
+  if (forceRefresh || !snapshot.holat) {
+    publish({ holatLoading: true, error: '' });
+  }
   let request;
   request = (async () => {
-    const client = await getAuthenticatedClient();
-    if (!forceRefresh && snapshot.holat) return snapshot.holat;
-    return fetchHolat(client);
+    try {
+      const client = await getAuthenticatedClient();
+      if (!forceRefresh && snapshot.holat) {
+        publish({ holatLoading: false });
+        return snapshot.holat;
+      }
+      return await fetchHolat(client);
+    } catch (error) {
+      if (holatLoadPromise === request) {
+        publish({
+          holatLoading: false,
+          error: error instanceof Error ? error.message : 'Faollik holatini yuklab bo‘lmadi.',
+        });
+      }
+      throw error;
+    }
   })().finally(() => {
     if (holatLoadPromise === request) holatLoadPromise = null;
   });
@@ -157,6 +176,23 @@ function loadHolat(forceRefresh) {
 }
 
 export function refreshHolat() {
+  if (holatLoadPromise) {
+    if (pendingHolatRefresh) return pendingHolatRefresh;
+    const currentRequest = holatLoadPromise;
+    let request;
+    request = currentRequest
+      .catch(() => undefined)
+      .then(() => {
+        if (pendingHolatRefresh !== request) return null;
+        pendingHolatRefresh = null;
+        return loadHolat(true);
+      })
+      .finally(() => {
+        if (pendingHolatRefresh === request) pendingHolatRefresh = null;
+      });
+    pendingHolatRefresh = request;
+    return request;
+  }
   return loadHolat(true);
 }
 
@@ -171,27 +207,37 @@ export async function qoshFaollik(soniya) {
   const client = await getAuthenticatedClient();
   const requestUserId = userId;
   const { data, error } = await client.rpc('faollik_qosh', { p_soniya: soniya });
+  ensureSameUser(requestUserId);
   if (error) {
     publish({ error: error.message });
     throw error;
   }
-  ensureSameUser(requestUserId);
   const result = normalizeRpcData(data);
-  const holat = handleHolat(result, result?.yangi_bajarildi === true);
-  return { ...result, ...holat, yangi_bajarildi: result?.yangi_bajarildi === true };
+  const yangiBajarildi = result?.yangi_bajarildi === true;
+  try {
+    const holat = await refreshHolat();
+    if (yangiBajarildi) handleHolat(holat, true);
+  } catch (error) {
+    console.error('Faollikdan keyin hisob holatini yangilab bo‘lmadi:', error);
+  }
+  return { yangi_bajarildi: yangiBajarildi };
 }
 
 export async function sotibOlMuz(paketId) {
   const client = await getAuthenticatedClient();
   const requestUserId = userId;
-  const { data, error } = await client.rpc('muz_sotib_ol', { p_paket_id: paketId });
+  const { error } = await client.rpc('muz_sotib_ol', { p_paket_id: paketId });
+  ensureSameUser(requestUserId);
   if (error) {
     publish({ error: error.message });
     throw error;
   }
-  ensureSameUser(requestUserId);
-  const holat = handleHolat(normalizeRpcData(data));
-  return holat;
+  try {
+    return await refreshHolat();
+  } catch (refreshError) {
+    console.error('Muz xarididan keyin hisob holatini yangilab bo‘lmadi:', refreshError);
+    return null;
+  }
 }
 
 export function getMuzPaketlari() {

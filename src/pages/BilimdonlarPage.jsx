@@ -10,6 +10,9 @@ import {
   Zap,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { refreshHolat } from '../lib/faollik';
+import { useAccountStats } from '../lib/useAccountStats';
+import AccountValue from '../components/AccountValue';
 
 const topics = ['Hammasi', 'Qadimgi davr', "O'rta asrlar", 'Temuriylar'];
 const sortOptions = ['Yangi', 'Mashhur', 'Hal qilmaganlarim'];
@@ -32,7 +35,7 @@ function getQuestionError(error) {
 }
 
 export default function BilimdonlarPage({ onBack }) {
-  const [xp, setXp] = useState(null);
+  const { xp, loading: statsLoading } = useAccountStats();
   const [questions, setQuestions] = useState([]);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [listLoading, setListLoading] = useState(true);
@@ -81,12 +84,9 @@ export default function BilimdonlarPage({ onBack }) {
     setPageError(NETWORK_ERROR);
   };
 
-  const loadXp = async () => {
+  const refreshAccountStats = async () => {
     try {
-      const data = await callRpc('holat_olish');
-      const status = Array.isArray(data) ? data[0] : data;
-      if (Number.isFinite(Number(status?.xp))) setXp(Number(status.xp));
-      setPageError('');
+      await refreshHolat();
     } catch (error) {
       showRpcError(error);
     }
@@ -165,7 +165,6 @@ export default function BilimdonlarPage({ onBack }) {
 
   useEffect(() => {
     if (!sessionReady) return;
-    void loadXp();
     void loadMyQuestions();
   }, [sessionReady, retryToken]);
 
@@ -240,7 +239,7 @@ export default function BilimdonlarPage({ onBack }) {
           xato_urinishlar: data.xato_urinishlar,
         });
         setDrakoText('Barakalla! Tarixiy bilimlaringiz zo‘r ekan!');
-        await loadXp();
+        await refreshAccountStats();
       } else if (data.natija === 'allaqachon') {
         setResults((current) => ({ ...current, [question.id]: { type: 'already', data } }));
         updateQuestion(question.id, {
@@ -367,6 +366,7 @@ export default function BilimdonlarPage({ onBack }) {
       setFormError('');
       setFormOpen(false);
       setDrakoText('Savolingiz tekshiruvga yuborildi');
+      await refreshAccountStats();
       setMyQuestionsLoading(true);
       await loadMyQuestions();
     } catch (error) {
@@ -581,7 +581,14 @@ export default function BilimdonlarPage({ onBack }) {
         </div>
         <div className="flex shrink-0 items-center gap-1 rounded-full bg-[#FEF3C7] px-3 py-1.5 text-[13px] font-semibold text-[#A16207]">
           <Zap className="h-4 w-4 fill-current" />
-          {xp ?? '...'} XP
+          <AccountValue
+            value={xp?.toLocaleString()}
+            loading={statsLoading}
+            className="text-[13px] font-semibold"
+            skeletonClassName="h-3 w-8 bg-[#FDE68A]"
+            loadingLabel="XP yuklanmoqda"
+          />
+          <span>XP</span>
         </div>
       </div>
 

@@ -83,7 +83,6 @@ export default function UnitDetailPage({ unit, progressState, onUpdateProgress, 
       ...progressState,
       text_completed: true,
       book_read_completed: true,
-      xp_earned: (progressState?.xp_earned || 0) + 15
     });
   };
 

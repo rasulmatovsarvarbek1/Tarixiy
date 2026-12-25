@@ -14,7 +14,6 @@ export async function registerUser({ fullName, phone, gradeLevel, track }) {
       phone: phone,
       grade_level: gradeLevel,
       selected_track: track,
-      xp: 50, // Birinchi ro'yxatdan o'tganlik uchun bonus XP
       streak_days: 1,
       status: 'active',
       subscription: {
@@ -50,7 +49,6 @@ export async function registerUser({ fullName, phone, gradeLevel, track }) {
         phone: phone,
         grade_level: gradeLevel,
         selected_track: track,
-        xp: 50,
         streak_days: 1
       });
 

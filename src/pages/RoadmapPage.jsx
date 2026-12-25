@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useCallback, useMemo, useSyncExternalStore } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Lock, Sparkles, AlertCircle, DoorClosed } from 'lucide-react';
 import BookReader from '../components/BookReader';
+import AccountValue from '../components/AccountValue';
 import {
   getCachedLevel,
   getCachedLevels,
@@ -16,7 +17,7 @@ import {
   saveCompleted,
 } from '../lib/readerStorage';
 import { useLanguage } from '../lib/language';
-import { subscribeToFaollik, getFaollikSnapshot } from '../lib/faollik';
+import { useAccountStats } from '../lib/useAccountStats';
 import QuizPage from './QuizPage';
 import { imtihonHolati } from '../services/quizService';
 
@@ -117,8 +118,7 @@ function ClassGatePortal({ gradeNumber, gradeTitle }) {
 
 export default function RoadmapPage({ onNavigate, onLevelOpenChange, resumeActionRef }) {
   const { t } = useLanguage();
-  const faollikSnapshot = useSyncExternalStore(subscribeToFaollik, getFaollikSnapshot, getFaollikSnapshot);
-  const tangaBalance = Number(faollikSnapshot.holat?.tanga) || 0;
+  const { tanga, xp, loading: statsLoading } = useAccountStats();
   const [toast, setToast] = useState(null);
   const [shakingId, setShakingId] = useState(null);
   const [levels, setLevels] = useState(() => getCachedLevels());
@@ -404,25 +404,28 @@ export default function RoadmapPage({ onNavigate, onLevelOpenChange, resumeActio
       {/* Scrollable content sits above fixed bg */}
       <div className="relative z-10 w-full">
 
-        {/* ─── YUQORI SARLAVHA: Darslar + Yulduz & Tanga (FIXED) ─── */}
-        <header className="fixed top-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 bg-black/40 backdrop-blur-md border-b border-white/10 py-3 min-[360px]:py-3.5 px-4 shadow-sm">
+        {/* ─── YUQORI SARLAVHA: Darslar + XP & Tanga (FIXED) ─── */}
+        <header className="fixed top-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 bg-[#0D1117] border-b border-[#21262D] pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3 px-4 shadow-sm">
           <div className="flex items-center justify-between">
             <h1 className="text-[18px] min-[360px]:text-[20px] sm:text-[22px] font-extrabold text-white tracking-tight truncate drop-shadow-md">
               {t('Darslar')}
             </h1>
 
-            {/* O'ng tomon: Yulduz (Top Reyting) + Tanga (Magazin) */}
+            {/* O'ng tomon: XP (Top Reyting) + Tanga (Magazin) */}
             <div className="flex items-center gap-2 shrink-0">
-              {/* Oq Yulduz → Top Reyting */}
               <button
                 type="button"
                 onClick={() => onNavigate?.('ranking')}
                 className="flex items-center gap-1.5 bg-white/95 hover:bg-white border border-white/60 rounded-full px-2.5 py-1.5 transition-all active:scale-95 cursor-pointer group shadow-sm"
               >
-                <svg width="18" height="18" viewBox="0 0 24 24" className="shrink-0 drop-shadow-[0_0_4px_rgba(255,184,0,0.5)] group-hover:scale-110 transition-transform">
-                  <path d="M12 2l2.4 7.2H22l-6 4.8 2.4 7.2L12 16.4 5.6 21.2 8 14 2 9.2h7.6z" fill="#FFB800" />
-                </svg>
-                <span className="text-[13px] font-black text-[#1E293B]">116</span>
+                <span className="text-[11px] font-black text-[#1E40AF]">XP</span>
+                <AccountValue
+                  value={xp?.toLocaleString()}
+                  loading={statsLoading}
+                  className="text-[13px] font-black text-[#1E293B]"
+                  skeletonClassName="h-3 w-8 bg-[#CBD5E1]"
+                  loadingLabel={t('XP yuklanmoqda')}
+                />
               </button>
 
               {/* Sariq Tanga → Magazin */}
@@ -437,18 +440,24 @@ export default function RoadmapPage({ onNavigate, onLevelOpenChange, resumeActio
                   <circle cx="12" cy="12" r="6" fill="#FFD54F" />
                   <text x="12" y="16" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#B8860B">$</text>
                 </svg>
-                <span className="text-[13px] font-black text-[#1E293B]">{tangaBalance}</span>
+                <AccountValue
+                  value={tanga?.toLocaleString()}
+                  loading={statsLoading}
+                  className="text-[13px] font-black text-[#1E293B]"
+                  skeletonClassName="h-3 w-8 bg-[#CBD5E1]"
+                  loadingLabel={t('Tanga yuklanmoqda')}
+                />
               </button>
             </div>
           </div>
         </header>
 
         {/* Header uchun bo'sh joy (spacer) */}
-        <div className="h-[58px] w-full flex-shrink-0" />
+        <div className="h-[calc(64px+env(safe-area-inset-top))] w-full flex-shrink-0" />
 
         {/* Toast Alert */}
         {toast && (
-          <div className="fixed top-16 left-1/2 -translate-x-1/2 w-[92%] max-w-[390px] z-50 p-3 min-[360px]:p-3.5 rounded-2xl bg-white border border-[#3B82F6]/50 text-[12px] min-[360px]:text-[13px] text-[#0F172A] shadow-2xl flex items-center gap-2.5 animate-bounce">
+          <div className="fixed top-[calc(env(safe-area-inset-top)+4rem)] left-1/2 -translate-x-1/2 w-[92%] max-w-[390px] z-50 p-3 min-[360px]:p-3.5 rounded-2xl bg-white border border-[#3B82F6]/50 text-[12px] min-[360px]:text-[13px] text-[#0F172A] shadow-2xl flex items-center gap-2.5 animate-bounce">
             <AlertCircle className="w-4 h-4 text-[#2563EB] shrink-0" />
             <span className="leading-snug font-medium">{toast}</span>
           </div>
