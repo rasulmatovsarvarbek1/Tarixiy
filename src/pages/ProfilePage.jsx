@@ -28,11 +28,19 @@ import {
   AlertCircle,
   Camera,
   Plus,
-  Image as ImageIcon
+  Image as ImageIcon,
+  GraduationCap,
 } from 'lucide-react';
 import { useLanguage } from '../lib/language';
-import { profileBackgrounds } from '../data/profileBackgrounds';
+import {
+  isPaidProfileBackgroundId,
+  profileBackgrounds,
+  resolveProfileBackground,
+} from '../data/profileBackgrounds';
+import { giftsById } from '../data/giftsData';
+import AppToast from '../components/AppToast';
 import { supabase } from '../lib/supabase';
+import '../styles/giftAnimations.css';
 import {
   checkUsernameAvailability,
   getUsernameFormatError,
@@ -40,16 +48,52 @@ import {
   saveUsernameProfile,
 } from '../lib/username';
 
+const PLAN_IDS = ['1oy', '3oy', '6oy', '12oy'];
+const PLAN_FEATURES = {
+  '1oy': [
+    'Juda oddiy – har oy qayta to\'lov;',
+    'Platformani sinab ko\'rish uchun qulay;',
+  ],
+  '3oy': [
+    'Bir marta to\'lab, 3 oy tinch o\'qing;',
+    'Bitta unitni tugatish uchun yetarli vaqt;',
+  ],
+  '6oy': [
+    'Yarim yillik muntazam o\'qish uchun;',
+    'Bir necha sinf mavzularini to\'liq o\'zlashtiring;',
+  ],
+  '12oy': [
+    'Bir marta to\'lab, oyma-oy to\'lovni unuting;',
+    'Barcha mavjud darslar',
+  ],
+};
+
+function formatTariffPrice(value) {
+  const amount = Math.round(Number(value));
+  if (!Number.isFinite(amount)) return '';
+  return String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+}
+
+function savingsPercent(monthlyPrice, price, months) {
+  const monthly = Number(monthlyPrice);
+  const current = Number(price);
+  const count = Number(months);
+  if (!(monthly > 0) || !(count > 1) || !Number.isFinite(current)) return 0;
+  return Math.max(0, Math.round((1 - current / (monthly * count)) * 100));
+}
+
 export default function ProfilePage({
   userData,
   onUpdateUserData,
   profileBackgroundState = { selectedId: null, ownedIds: [], loading: false, error: '' },
   onApplyProfileBackground,
+  giftsState = { ownedGifts: [], loading: false, error: '' },
   onLogout,
   currentPage: externalCurrentPage,
   setCurrentPage: setExternalCurrentPage,
   appTheme = 'system',
   onAppThemeChange = () => {},
+  premiumLaunch = null,
 }) {
   const { language, setLanguage, t } = useLanguage();
   // Navigation stack state: 'main' | 'settings_menu' | 'edit_profile' | 'donate' | 'gifts' | 'send_gift' | 'empty_page'
@@ -126,19 +170,22 @@ export default function ProfilePage({
   const activeBackgroundId = pendingBackgroundId === undefined
     ? profileBackgroundState.selectedId
     : pendingBackgroundId;
-  const selectedBackground = profileBackgrounds.find(
-    (background) => background.id === profileBackgroundState.selectedId,
+  const selectedBackground = resolveProfileBackground(profileBackgroundState.selectedId);
+  const freeEditBackgrounds = profileBackgrounds.filter(
+    (background) => !isPaidProfileBackgroundId(background.id),
   );
-  const freeEditBackgrounds = profileBackgrounds.filter((background) => background.id < 10);
   const purchasedEditBackgrounds = profileBackgrounds.filter((background) => (
-    background.id >= 10
+    isPaidProfileBackgroundId(background.id)
     && (profileBackgroundState.ownedIds.includes(background.id)
       || background.id === profileBackgroundState.selectedId)
   ));
-  const pendingBackground = profileBackgrounds.find(
-    (background) => background.id === activeBackgroundId,
-  );
+  const pendingBackground = resolveProfileBackground(activeBackgroundId);
   const editHeroBackground = pendingBackground;
+  const profileTrackLabel = String(userData?.yonalish || '').trim().toLowerCase() === 'dtm'
+    ? 'DTM'
+    : userData?.sinf != null && String(userData.sinf).trim() !== ''
+      ? `${userData.sinf}-sinf`
+      : '';
 
   const languages = [
     { code: 'uz', name: "O'zbekcha", flag: '🇺🇿' },
@@ -377,15 +424,12 @@ export default function ProfilePage({
   /* ═══════════════════════════════════════════════════════════════
      1. TOAST XABARLAR UCHUN KOMPONENT
   ═══════════════════════════════════════════════════════════════ */
-  const renderToast = () => {
-    if (!toastMessage) return null;
-    return (
-      <div className="fixed top-4 sm:top-6 left-1/2 -translate-x-1/2 z-[300] bg-white text-[#0F172A] px-4 sm:px-5 py-2.5 sm:py-3 rounded-xl sm:rounded-2xl border border-[#E8B84B] shadow-2xl flex items-center gap-2 sm:gap-3 animate-in fade-in slide-in-from-top-4 duration-200 max-w-[90vw]">
-        <AlertCircle className="w-4 h-4 sm:w-5 sm:h-5 text-[#D97706] shrink-0" />
-        <span className="text-xs sm:text-sm font-semibold truncate">{toastMessage}</span>
-      </div>
-    );
-  };
+  const renderToast = () => (
+    <AppToast
+      message={toastMessage}
+      icon={<AlertCircle className="w-4 h-4 sm:w-5 sm:h-5 text-[#D97706] shrink-0" />}
+    />
+  );
 
   /* ═══════════════════════════════════════════════════════════════
      TIL TANLASH MODALI (barcha sahifalarda ishlaydi)
@@ -451,48 +495,117 @@ export default function ProfilePage({
   /* ═══════════════════════════════════════════════════════════════
      2. PREMIUM OBUNA SAHIFASI (Tarifni tanlang)
   ═══════════════════════════════════════════════════════════════ */
-  const [selectedPlan, setSelectedPlan] = useState('year12');
-  const premiumPlans = [
-    {
-      id: 'month1',
-      period: '1 oy',
-      badge: null,
-      features: ['Juda oddiy – har oy qayta to\'lov;', 'Platformani sinab ko\'rish uchun qulay;'],
-      oldPrice: '149 000',
-      price: '100 000',
-    },
-    {
-      id: 'month3',
-      period: '3 oy',
-      badge: '17% Tejang',
-      badgeColor: '#10B981',
-      features: ['Bir marta to\'lab, 3 oy tinch o\'qing;', 'Bitta unitni tugatish uchun yetarli vaqt;', 'Oylik tarifga qaraganda 17% tejang;'],
-      oldPrice: '310 000',
-      price: '249 000',
-    },
-    {
-      id: 'month6',
-      period: '6 oy',
-      badge: '25% Tejang',
-      badgeColor: '#10B981',
-      features: ['Yarim yillik muntazam o\'qish uchun;', 'Bir necha sinf mavzularini to\'liq o\'zlashtiring;', 'Oylik tarifga qaraganda 25% tejang;'],
-      oldPrice: '550 000',
-      price: '449 000',
-    },
-    {
-      id: 'year12',
-      period: '12 oy',
-      badge: '33% Tejang',
-      badgeColor: '#10B981',
-      isBest: true,
-      features: ['Bir marta to\'lab, oyma-oy to\'lovni unuting;', '84 unit va 252 darsdan yil davomida foydalaning;', 'Oylik tarifga qaraganda 33% tejang;'],
-      oldPrice: '1 159 000',
-      price: '799 000',
-    },
-  ];
+  const [selectedPlan, setSelectedPlan] = useState('12oy');
+  const [tariffs, setTariffs] = useState([]);
+  const [tariffsLoading, setTariffsLoading] = useState(false);
+  const [tariffsError, setTariffsError] = useState('');
+  const [promoCode, setPromoCode] = useState('');
+  const [promoError, setPromoError] = useState('');
+  const [promoChecking, setPromoChecking] = useState(false);
+  const [appliedPromo, setAppliedPromo] = useState(null);
+  const consumedLaunchRef = useRef(null);
+  const promoRequestRef = useRef(0);
+
+  const checkPromo = async (rawCode) => {
+    const kod = String(rawCode ?? '').trim();
+    const requestId = promoRequestRef.current + 1;
+    promoRequestRef.current = requestId;
+    if (!kod) {
+      setAppliedPromo(null);
+      setPromoError(t('Promokod kiriting'));
+      return;
+    }
+    if (!supabase) {
+      setAppliedPromo(null);
+      setPromoError(t('Supabase ulanishi sozlanmagan.'));
+      return;
+    }
+    setPromoChecking(true);
+    setPromoError('');
+    try {
+      const { data, error } = await supabase.rpc('promokod_tekshir', { p_kod: kod });
+      if (requestId !== promoRequestRef.current) return;
+      if (error) throw error;
+      const row = Array.isArray(data) ? data[0] : data;
+      const narx = Number(row?.narx);
+      if (!row?.tarif_id || !Number.isFinite(narx)) {
+        setAppliedPromo(null);
+        setPromoError(t('Promokod topilmadi'));
+        return;
+      }
+      const canonical = String(row.kod || kod);
+      setPromoCode(canonical);
+      setAppliedPromo({
+        kod: canonical,
+        tarif_id: String(row.tarif_id),
+        narx,
+      });
+    } catch (error) {
+      if (requestId !== promoRequestRef.current) return;
+      setAppliedPromo(null);
+      setPromoError(error?.message || t('Promokodni tekshirib bo‘lmadi'));
+    } finally {
+      if (requestId === promoRequestRef.current) setPromoChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    if (currentPage !== 'premium') return undefined;
+    let cancelled = false;
+    setTariffsLoading(true);
+    setTariffsError('');
+    (async () => {
+      try {
+        if (!supabase) throw new Error(t('Supabase ulanishi sozlanmagan.'));
+        const { data, error } = await supabase
+          .from('tariflar')
+          .select('id,oy,narx')
+          .eq('faol', true);
+        if (error) throw error;
+        if (cancelled) return;
+        const rank = Object.fromEntries(PLAN_IDS.map((id, index) => [id, index]));
+        setTariffs((Array.isArray(data) ? data : [])
+          .filter((row) => rank[row.id] != null)
+          .sort((a, b) => rank[a.id] - rank[b.id]));
+      } catch (error) {
+        if (cancelled) return;
+        setTariffs([]);
+        setTariffsError(error?.message || t('Tariflar yuklanmadi'));
+      } finally {
+        if (!cancelled) setTariffsLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentPage, t]);
+
+  useEffect(() => {
+    if (currentPage !== 'premium' || !premiumLaunch?.promoCode) return;
+    if (consumedLaunchRef.current === premiumLaunch.token) return;
+    consumedLaunchRef.current = premiumLaunch.token;
+    setSelectedPlan(premiumLaunch.planId || '1oy');
+    setPromoCode(premiumLaunch.promoCode);
+    setPromoError('');
+    checkPromo(premiumLaunch.promoCode);
+  }, [currentPage, premiumLaunch]);
+
+  const monthlyPrice = tariffs.find((item) => item.id === '1oy')?.narx;
+  const premiumPlans = tariffs.map((item) => {
+    const percent = savingsPercent(monthlyPrice, item.narx, item.oy);
+    const features = [...(PLAN_FEATURES[item.id] || [])];
+    if (percent > 0) {
+      features.push({ key: 'Oylik tarifga qaraganda {percent}% tejang;', percent });
+    }
+    return {
+      ...item,
+      percent,
+      isBest: item.id === '12oy',
+      features,
+    };
+  });
 
   if (currentPage === 'premium') {
-    const plan = premiumPlans.find(p => p.id === selectedPlan) || premiumPlans[3];
     return (
       <div className="w-full max-w-md mx-auto min-h-screen bg-white text-[#1E293B] flex flex-col page-transition">
         {renderToast()}
@@ -515,9 +628,52 @@ export default function ProfilePage({
           </p>
         </div>
 
+        <div className="px-4 sm:px-5 pb-3">
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={promoCode}
+              onChange={(event) => {
+                const next = event.target.value;
+                setPromoCode(next);
+                setPromoError('');
+                setAppliedPromo((current) => (
+                  current && current.kod.trim().toLowerCase() === next.trim().toLowerCase() ? current : null
+                ));
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') checkPromo(promoCode);
+              }}
+              placeholder={t('Promokod')}
+              autoCapitalize="characters"
+              className="min-w-0 flex-1 px-3 sm:px-4 py-2.5 sm:py-3 bg-white border border-[#E2E8F0] focus:border-[#E8B84B] rounded-xl text-xs sm:text-sm text-[#0F172A] placeholder-[#94A3B8] outline-none transition"
+            />
+            <button
+              type="button"
+              onClick={() => checkPromo(promoCode)}
+              disabled={promoChecking}
+              className="shrink-0 px-4 rounded-xl bg-[#0F172A] text-white text-xs sm:text-sm font-bold disabled:opacity-60 cursor-pointer"
+            >
+              {t("Qo'llash")}
+            </button>
+          </div>
+          {promoError && (
+            <p className="mt-1.5 text-[11px] sm:text-xs text-[#EF4444]">{promoError}</p>
+          )}
+        </div>
+
         {/* Plans list */}
         <div className="flex-1 px-4 sm:px-5 pb-4 space-y-3 overflow-y-auto">
-          {premiumPlans.map((p) => (
+          {tariffsLoading && premiumPlans.length === 0 && (
+            <p className="text-center text-xs text-[#64748B] py-6">{t('Yuklanmoqda...')}</p>
+          )}
+          {tariffsError && (
+            <p className="text-center text-xs text-[#EF4444] py-2">{tariffsError}</p>
+          )}
+          {premiumPlans.map((p) => {
+            const discounted = appliedPromo?.tarif_id === p.id;
+            const shownPrice = discounted ? appliedPromo.narx : p.narx;
+            return (
             <div key={p.id} className="relative">
               {/* Eng yaxshi taklif badge */}
               {p.isBest && (
@@ -538,13 +694,13 @@ export default function ProfilePage({
                 {/* Plan header row */}
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-2">
-                    <span className="text-base sm:text-lg font-black text-[#0F172A]">{t(p.period)}</span>
-                    {p.badge && (
+                    <span className="text-base sm:text-lg font-black text-[#0F172A]">{t(`${Number(p.oy)} oy`)}</span>
+                    {p.percent > 0 && (
                       <span
                         className="text-[9px] sm:text-[10px] font-bold px-2 py-0.5 rounded-full text-white"
-                        style={{ background: p.badgeColor || '#10B981' }}
+                        style={{ background: '#10B981' }}
                       >
-                        {t(p.badge)}
+                        {t('{percent}% Tejang', { percent: p.percent })}
                       </span>
                     )}
                   </div>
@@ -561,24 +717,31 @@ export default function ProfilePage({
 
                 {/* Features */}
                 <ul className="space-y-1 mb-3">
-                  {p.features.map((f, i) => (
-                    <li key={i} className="flex items-start gap-1.5">
+                  {p.features.map((feature, index) => (
+                    <li key={index} className="flex items-start gap-1.5">
                       <span className="text-[#E8B84B] text-[10px] mt-0.5">●</span>
-                      <span className="text-[11px] sm:text-xs text-[#475569] leading-relaxed">{t(f)}</span>
+                      <span className="text-[11px] sm:text-xs text-[#475569] leading-relaxed">
+                        {typeof feature === 'string' ? t(feature) : t(feature.key, { percent: feature.percent })}
+                      </span>
                     </li>
                   ))}
                 </ul>
 
                 {/* Price row */}
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] sm:text-xs text-[#94A3B8] line-through">{p.oldPrice} UZS</span>
+                <div className="flex items-center justify-end gap-2">
+                  {discounted && (
+                    <span className="text-[11px] sm:text-xs text-[#94A3B8] line-through">
+                      {formatTariffPrice(p.narx)} UZS
+                    </span>
+                  )}
                   <span className="bg-[#0F172A] text-white text-sm sm:text-base font-black px-4 py-1.5 rounded-xl">
-                    {p.price} UZS
+                    {formatTariffPrice(shownPrice)} UZS
                   </span>
                 </div>
               </button>
             </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* Bottom CTA */}
@@ -991,22 +1154,6 @@ export default function ProfilePage({
                     {t('Bepul fonlar')}
                   </h3>
                   <div className="grid grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setPendingBackgroundId(null)}
-                      aria-pressed={activeBackgroundId === null}
-                      aria-label={t('Standart fon')}
-                      className={`flex flex-col overflow-hidden rounded-2xl border-2 transition active:scale-[0.98] ${
-                        activeBackgroundId === null
-                          ? 'border-[#E8B84B] shadow-sm'
-                          : 'border-[#E2E8F0]'
-                      }`}
-                    >
-                      <span className="flex aspect-[4/3] w-full items-center justify-center bg-[#F1F5F9] text-[#64748B]">
-                        <ImageIcon className="h-6 w-6" />
-                      </span>
-                      <span className="w-full py-2 text-xs font-semibold text-[#334155]">{t('Standart fon')}</span>
-                    </button>
                     {freeEditBackgrounds.map((background) => (
                       <button
                         type="button"
@@ -1796,6 +1943,15 @@ export default function ProfilePage({
               />
             )} &nbsp;|&nbsp; {profileForm.username ? `@${profileForm.username}` : ''}
           </p>
+
+          {profileTrackLabel && (
+            <div className="mt-2.5">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF2FF] px-3 py-1 text-xs font-bold text-[#4338CA] shadow-xs">
+                <GraduationCap className="h-3.5 w-3.5 shrink-0 text-[#4338CA]" />
+                <span>{profileTrackLabel}</span>
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1856,6 +2012,100 @@ export default function ProfilePage({
         </div>
 
       </div>
+
+      <div
+        aria-hidden="true"
+        className="mx-4 sm:mx-5 my-5 h-px"
+        style={{
+          background: 'linear-gradient(to right, transparent, #E5E7EB, transparent)',
+        }}
+      />
+
+      {/* ─── HADYALARIM BO‘LIMI ─── */}
+      <section className="px-4 sm:px-5 mb-4">
+        <div className="mb-3 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#FFF7E6] text-[#B45309]">
+              <Gift className="w-4 h-4 text-[#B45309]" />
+            </span>
+            <h2 className="text-sm sm:text-base font-black text-[#0F172A]">{t('Hadyalarim')}</h2>
+          </div>
+          <span className="rounded-full bg-[#FFF7E6] px-2.5 py-0.5 text-[11px] font-bold text-[#B45309]">
+            {(giftsState.ownedGifts || []).length} {t('ta')}
+          </span>
+        </div>
+
+        {giftsState.error && (
+          <p role="alert" className="mb-3 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+            {giftsState.error}
+          </p>
+        )}
+
+        {giftsState.loading ? (
+          <p role="status" className="text-xs text-[#64748B]">{t('Hadyalar yuklanmoqda...')}</p>
+        ) : (giftsState.ownedGifts || []).length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-[#FDE9BF] bg-[#FFFBF2] p-5 text-center">
+            <Gift className="mx-auto mb-1.5 h-6 w-6 text-[#B45309]/70" />
+            <p className="text-xs font-medium text-[#64748B]">{t('Hozircha hadyalar yo‘q')}</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-2.5">
+            {(giftsState.ownedGifts || []).map((item, index) => {
+              const meta = giftsById[item.hadya_id];
+              const senderName = item.kimdan_ism || '';
+              const senderUsername = item.kimdan_tahallus ? `@${item.kimdan_tahallus}` : '';
+              const senderDisplay = senderName || senderUsername;
+              let formattedDate = '';
+              if (item.sana) {
+                const parsed = new Date(item.sana);
+                if (!Number.isNaN(parsed.getTime())) {
+                  formattedDate = parsed.toLocaleDateString('uz-UZ', {
+                    day: '2-digit',
+                    month: '2-digit',
+                  });
+                }
+              }
+
+              return (
+                <article
+                  key={`${item.hadya_id}-${item.sana || index}-${index}`}
+                  className="flex flex-col items-center rounded-2xl border border-[#FDE9BF] bg-[#FFFBF2] p-2.5 text-center shadow-sm"
+                >
+                  <div className="flex h-16 w-16 items-center justify-center rounded-xl bg-white border border-[#FDE9BF] p-1.5">
+                    {meta ? (
+                      <img
+                        src={meta.image}
+                        alt={meta.title}
+                        className={`h-full w-full object-contain drop-shadow-sm ${meta.animClass || ''}`}
+                        style={{ animationDelay: meta.animDelay || '0s' }}
+                        loading="lazy"
+                      />
+                    ) : (
+                      <Gift className="h-7 w-7 text-[#D97706]" />
+                    )}
+                  </div>
+                  <p className="mt-1.5 w-full truncate text-[10px] sm:text-[11px] font-bold text-[#0F172A]">
+                    {meta?.title || item.hadya_id}
+                  </p>
+                  {item.sovga && senderDisplay && (
+                    <p
+                      className="mt-0.5 w-full truncate rounded-full bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[9px] font-semibold text-amber-800"
+                      title={`${t('Kimdan')}: ${senderName}${senderUsername ? ` (${senderUsername})` : ''}`}
+                    >
+                      {t('Kimdan')}: {senderDisplay}
+                    </p>
+                  )}
+                  {formattedDate && (
+                    <span className="mt-0.5 text-[9px] font-medium text-[#94A3B8]">
+                      {formattedDate}
+                    </span>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
       </div>
     </div>
   );

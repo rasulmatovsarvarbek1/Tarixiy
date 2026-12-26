@@ -262,15 +262,53 @@
   }
 }
 
+@keyframes appToastIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.98);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.app-toast-viewport {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(100%, 430px);
+  padding: 0 12px;
+  display: flex;
+  justify-content: center;
+  z-index: 1000010;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.app-toast-card {
+  width: fit-content;
+  max-width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  border-radius: 16px;
+  padding: 11px 14px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.22);
+  pointer-events: auto;
+  overflow-wrap: anywhere;
+  animation: appToastIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
 .page-transition {
-  animation: pageEnter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity;
+  animation: pageEnter 0.32s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .book-page {
-  animation: bookPageTurn 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: bookPageTurn 0.45s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   transform-origin: left center;
-  will-change: transform, opacity, filter;
 }
 
 .fade-in {

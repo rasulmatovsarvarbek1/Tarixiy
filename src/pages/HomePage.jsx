@@ -115,6 +115,8 @@ export default function HomePage({
   setActiveSubPage: setExternalSubPage,
   profileBackgroundState,
   onBackgroundPurchased,
+  giftsState,
+  onGiftPurchased,
   onNavigatePremium,
   onNavigateActivity,
   onNavigateQuiz,
@@ -128,8 +130,8 @@ export default function HomePage({
   };
   const [isReferralModalOpen, setIsReferralModalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [promoCopied, setPromoCopied] = useState(false);
   const [carouselIndex, setCarouselIndex] = useState(0);
+  const promoTapRef = useRef(null);
   const [isTransitionEnabled, setIsTransitionEnabled] = useState(true);
 
   const [refStep, setRefStep] = useState(0);
@@ -723,6 +725,8 @@ export default function HomePage({
         userData={userData}
         profileBackgroundState={profileBackgroundState}
         onBackgroundPurchased={onBackgroundPurchased}
+        giftsState={giftsState}
+        onGiftPurchased={onGiftPurchased}
         onBack={() => setActiveSubPage(null)}
         onNavigateToLessons={() => {
           setActiveSubPage(null);
@@ -993,7 +997,7 @@ export default function HomePage({
           KOMPAKT KARUSEL (HAR 5 SEKUNDDA CHAPGA SURILIB O'TADI)
       ═══════════════════════════════════ */}
       <div className="px-4 sm:px-5 mb-4 sm:mb-5">
-        <div className="relative rounded-[28px] overflow-hidden shadow-[0_18px_40px_rgba(37,99,235,0.16)] border border-[#DDEAFE] bg-slate-900 select-none">
+        <div className="relative rounded-[32px] overflow-hidden shadow-[0_18px_40px_rgba(37,99,235,0.16)] border border-[#DDEAFE] bg-slate-900 select-none">
 
           {/* Gorizontal suriluvchi lenta (translateX) — Cheksiz oldinga silliq aylanish */}
           <div
@@ -1004,88 +1008,85 @@ export default function HomePage({
 
             {/* ── 1-SLAYD: VAZIFA BAJARIB TANGA OLING ── */}
             <div
-              className="w-full shrink-0 px-4 sm:px-5 py-3 sm:py-3.5 flex items-center justify-between relative overflow-hidden h-[86px] sm:h-[92px]"
+              className="w-full shrink-0 px-4 sm:px-5 py-3.5 sm:py-4 flex items-center justify-between relative overflow-hidden h-[104px] sm:h-[112px]"
               style={{ background: 'linear-gradient(135deg, #1E40AF 0%, #3B82F6 100%)' }}
             >
-              <div className="absolute -right-6 -top-6 w-20 h-20 rounded-full bg-white/10 pointer-events-none" />
+              <div className="absolute -right-6 -top-6 w-24 h-24 rounded-full bg-white/10 pointer-events-none" />
               <div className="relative min-w-0 flex-1 mr-3">
-                <h2 className="text-white font-extrabold text-[16px] sm:text-[18px] leading-tight">
+                <h2 className="text-white font-extrabold text-[17px] sm:text-[19px] leading-tight">
                   {t('Vazifa bajarib tanga oling')}
                 </h2>
-                <p className="text-white/80 text-[11px] sm:text-xs mt-0.5 leading-tight truncate">
+                <p className="text-white/80 text-[11.5px] sm:text-[12.5px] mt-1 leading-tight truncate">
                   {t('Dars va testlarni bajarib darajangizni oshiring!')}
                 </p>
               </div>
-              <div className="relative flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white/15 border border-white/20 shrink-0 shadow-inner">
-                <Zap className="w-5 h-5 sm:w-6 sm:h-6 text-[#FDE047]" strokeWidth={2.3} />
+              <div className="relative flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-white/15 border border-white/20 shrink-0 shadow-inner">
+                <Zap className="w-6 h-6 text-[#FDE047]" strokeWidth={2.3} />
               </div>
             </div>
 
             {/* ── 2-SLAYD: PREMIUM OBUNA REKLAMA (NARXSIZ) ── */}
             <div
-              className="w-full shrink-0 px-4 sm:px-5 py-3 sm:py-3.5 flex items-center justify-between relative overflow-hidden h-[86px] sm:h-[92px] cursor-pointer"
+              className="w-full shrink-0 px-4 sm:px-5 py-3.5 sm:py-4 flex items-center justify-between relative overflow-hidden h-[104px] sm:h-[112px] cursor-pointer"
               style={{ background: 'linear-gradient(135deg, #4C1D95 0%, #6D28D9 50%, #7C3AED 100%)' }}
               onClick={() => onNavigatePremium && onNavigatePremium()}
             >
-              <div className="absolute -right-6 -bottom-6 w-20 h-20 rounded-full bg-amber-400/10 pointer-events-none" />
+              <div className="absolute -right-6 -bottom-6 w-24 h-24 rounded-full bg-amber-400/10 pointer-events-none" />
               <div className="relative min-w-0 flex-1 mr-3">
-                <div className="inline-flex items-center gap-1 text-amber-300 text-[9px] font-bold uppercase tracking-wider">
-                  <Crown className="w-2.5 h-2.5" />
+                <div className="inline-flex items-center gap-1 text-amber-300 text-[10px] font-bold uppercase tracking-wider">
+                  <Crown className="w-3 h-3" />
                   <span>{t('Premium Obuna')}</span>
                 </div>
-                <h2 className="text-white font-bold text-[14px] sm:text-[15px] leading-tight mt-0.5">
+                <h2 className="text-white font-bold text-[15px] sm:text-[16px] leading-tight mt-0.5">
                   {t('Barcha dars va testlarni oching!')}
                 </h2>
-                <p className="text-white/80 text-[10px] sm:text-[11px] leading-tight mt-0.5 truncate">
+                <p className="text-white/80 text-[11px] sm:text-[12px] leading-tight mt-1 truncate">
                   {t('Cheksiz imkoniyatlar va maxsus materiallar')}
                 </p>
               </div>
-              <div className="relative flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-amber-400/20 border border-amber-300/40 shrink-0 shadow-md">
-                <Crown className="w-5 h-5 sm:w-6 sm:h-6 text-amber-300" strokeWidth={2.2} />
+              <div className="relative flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-amber-400/20 border border-amber-300/40 shrink-0 shadow-md">
+                <Crown className="w-6 h-6 text-amber-300" strokeWidth={2.2} />
               </div>
             </div>
 
             {/* ── 3-SLAYD: PROMO KOD ── */}
-            <div
-              className="w-full shrink-0 px-4 sm:px-5 py-2.5 sm:py-3 flex items-center justify-between relative overflow-hidden h-[86px] sm:h-[92px]"
+            <button
+              type="button"
+              onPointerDown={(event) => {
+                promoTapRef.current = { x: event.clientX, y: event.clientY, moved: false };
+              }}
+              onPointerMove={(event) => {
+                const start = promoTapRef.current;
+                if (!start) return;
+                if (Math.abs(event.clientX - start.x) > 12 || Math.abs(event.clientY - start.y) > 12) {
+                  start.moved = true;
+                }
+              }}
+              onClick={() => {
+                const start = promoTapRef.current;
+                promoTapRef.current = null;
+                if (start?.moved) return;
+                onNavigatePremium?.({ planId: '1oy', promoCode: 'TARIX29' });
+              }}
+              className="w-full shrink-0 px-4 sm:px-5 py-3.5 sm:py-4 flex items-center text-left relative overflow-hidden h-[104px] sm:h-[112px] cursor-pointer border-0"
               style={{ background: 'linear-gradient(135deg, #B45309 0%, #D97706 50%, #EA580C 100%)' }}
             >
-              <div className="absolute -right-6 -top-6 w-20 h-20 rounded-full bg-white/10 pointer-events-none" />
+              <div className="absolute -right-6 -top-6 w-24 h-24 rounded-full bg-white/10 pointer-events-none" />
               <div className="relative min-w-0 flex-1 mr-2">
-                <div className="text-amber-200 text-[9px] font-bold uppercase tracking-wider">
-                  {t('Sizga 50% CHEGIRMA!')}
+                <div className="text-amber-200 text-[10px] font-bold uppercase tracking-wider">
+                  {t("Birinchi 50 o'quvchiga!")}
                 </div>
-                <div className="text-white font-black text-[13px] sm:text-[14px] leading-tight">
-                  {t('Birinchi oy: 150,000 UZS')}
+                <div className="text-white font-black text-[14px] sm:text-[15.5px] leading-tight mt-0.5">
+                  {t("1 oy: 29 000 so'm")}
                 </div>
-                <div className="flex items-center gap-1 mt-0.5">
-                  <span className="text-[10px] text-white/85">{t('Kod:')}</span>
-                  <span className="px-1.5 py-0.2 bg-black/25 border border-white/20 rounded font-mono font-bold text-[10px] text-yellow-300">
-                    TARIX50
+                <div className="flex items-center gap-1.5 mt-1">
+                  <span className="text-[11px] text-white/85">{t('Kod:')}</span>
+                  <span className="px-2 py-0.5 bg-black/25 border border-white/20 rounded font-mono font-bold text-[10.5px] text-yellow-300">
+                    TARIX29
                   </span>
                 </div>
               </div>
-              <div className="relative shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText?.('TARIX50');
-                    setPromoCopied(true);
-                    setTimeout(() => setPromoCopied(false), 2000);
-                  }}
-                  className="px-2.5 py-1.5 rounded-lg bg-white active:scale-95 text-[#B45309] font-bold text-[10px] sm:text-[11px] shadow-sm transition-all cursor-pointer flex items-center gap-1 border border-amber-200"
-                >
-                  {promoCopied ? (
-                    <>
-                      <Check className="w-3 h-3 text-emerald-600" />
-                      <span>{t('Nusxalandi!')}</span>
-                    </>
-                  ) : (
-                    <span>{t('FOYDALANISH')}</span>
-                  )}
-                </button>
-              </div>
-            </div>
+            </button>
 
             {/* ── 4-SLAYD: DO'STLARNI TAKLIF QIL ── */}
             <div
@@ -1094,18 +1095,18 @@ export default function HomePage({
                 setShowFriendsList(false);
                 window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
               }}
-              className="w-full shrink-0 px-4 sm:px-5 py-2.5 sm:py-3 flex items-center justify-between relative overflow-hidden h-[86px] sm:h-[92px] cursor-pointer"
+              className="w-full shrink-0 px-4 sm:px-5 py-3.5 sm:py-4 flex items-center justify-between relative overflow-hidden h-[104px] sm:h-[112px] cursor-pointer"
               style={{ background: 'linear-gradient(135deg, #0F766E 0%, #0D9488 50%, #14B8A6 100%)' }}
             >
-              <div className="absolute -right-6 -bottom-6 w-20 h-20 rounded-full bg-white/10 pointer-events-none" />
+              <div className="absolute -right-6 -bottom-6 w-24 h-24 rounded-full bg-white/10 pointer-events-none" />
               <div className="relative min-w-0 flex-1 mr-2">
-                <div className="text-white font-extrabold text-[13px] sm:text-[14px] leading-tight truncate">
+                <div className="text-white font-extrabold text-[14px] sm:text-[15.5px] leading-tight truncate">
                   {t('DO‘STLARNI TAKLIF QIL')}
                 </div>
-                <div className="text-teal-100 text-[10px] font-medium leading-tight mt-0.5">
+                <div className="text-teal-100 text-[11px] font-medium leading-tight mt-1">
                   {t('Do‘stlarni taklif qilib 100 tanga olasiz')}
                 </div>
-                <div className="inline-flex items-center text-emerald-200 font-bold text-[11px]">
+                <div className="inline-flex items-center text-emerald-200 font-bold text-[11.5px] mt-0.5">
                   <span>• {t('Siz: +100 tanga olasiz')}</span>
                 </div>
               </div>
@@ -1118,7 +1119,7 @@ export default function HomePage({
                     setShowFriendsList(false);
                     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
                   }}
-                  className="px-2 py-1.5 rounded-lg bg-white active:scale-95 text-[#0F766E] font-bold text-[10px] sm:text-[11px] shadow-sm transition-all cursor-pointer border border-teal-200"
+                  className="px-2.5 py-2 rounded-xl bg-white active:scale-95 text-[#0F766E] font-bold text-[10.5px] sm:text-[11.5px] shadow-sm transition-all cursor-pointer border border-teal-200"
                 >
                   <span>{t('DO‘STLARNI TAKLIF QIL')}</span>
                 </button>
@@ -1127,27 +1128,27 @@ export default function HomePage({
 
             {/* ── 5-SLAYD (1-SLAYDNING KLONI: CHEKSIZ CHAPGA O'TISH UCHUN) ── */}
             <div
-              className="w-full shrink-0 px-4 sm:px-5 py-3 sm:py-3.5 flex items-center justify-between relative overflow-hidden h-[86px] sm:h-[92px]"
+              className="w-full shrink-0 px-4 sm:px-5 py-3.5 sm:py-4 flex items-center justify-between relative overflow-hidden h-[104px] sm:h-[112px]"
               style={{ background: 'linear-gradient(135deg, #1E40AF 0%, #3B82F6 100%)' }}
             >
-              <div className="absolute -right-6 -top-6 w-20 h-20 rounded-full bg-white/10 pointer-events-none" />
+              <div className="absolute -right-6 -top-6 w-24 h-24 rounded-full bg-white/10 pointer-events-none" />
               <div className="relative min-w-0 flex-1 mr-3">
-                <h2 className="text-white font-extrabold text-[16px] sm:text-[18px] leading-tight">
+                <h2 className="text-white font-extrabold text-[17px] sm:text-[19px] leading-tight">
                   {t('Vazifa bajarib tanga oling')}
                 </h2>
-                <p className="text-white/80 text-[11px] sm:text-xs mt-0.5 leading-tight truncate">
+                <p className="text-white/80 text-[11.5px] sm:text-[12.5px] mt-1 leading-tight truncate">
                   {t('Dars va testlarni bajarib darajangizni oshiring!')}
                 </p>
               </div>
-              <div className="relative flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white/15 border border-white/20 shrink-0 shadow-inner">
-                <Zap className="w-5 h-5 sm:w-6 sm:h-6 text-[#FDE047]" strokeWidth={2.3} />
+              <div className="relative flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-white/15 border border-white/20 shrink-0 shadow-inner">
+                <Zap className="w-6 h-6 text-[#FDE047]" strokeWidth={2.3} />
               </div>
             </div>
 
           </div>
 
           {/* ── INDIKATORLAR (4 TA NUQTA) ── */}
-          <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2 flex items-center gap-1 z-20">
+          <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-1 z-20">
             {[0, 1, 2, 3].map((idx) => {
               const isActive = (carouselIndex % 4) === idx;
               return (

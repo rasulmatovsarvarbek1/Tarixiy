@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Lock, Sparkles, AlertCircle, DoorClosed } from 'lucide-react';
 import BookReader from '../components/BookReader';
 import AccountValue from '../components/AccountValue';
+import AppToast from '../components/AppToast';
 import {
   getCachedLevel,
   getCachedLevels,
@@ -453,15 +454,13 @@ export default function RoadmapPage({ onNavigate, onLevelOpenChange, resumeActio
         </header>
 
         {/* Header uchun bo'sh joy (spacer) */}
-        <div className="h-[calc(64px+env(safe-area-inset-top))] w-full flex-shrink-0" />
+        <div className="h-[calc(66px+env(safe-area-inset-top))] w-full flex-shrink-0" />
 
         {/* Toast Alert */}
-        {toast && (
-          <div className="fixed top-[calc(env(safe-area-inset-top)+4rem)] left-1/2 -translate-x-1/2 w-[92%] max-w-[390px] z-50 p-3 min-[360px]:p-3.5 rounded-2xl bg-white border border-[#3B82F6]/50 text-[12px] min-[360px]:text-[13px] text-[#0F172A] shadow-2xl flex items-center gap-2.5 animate-bounce">
-            <AlertCircle className="w-4 h-4 text-[#2563EB] shrink-0" />
-            <span className="leading-snug font-medium">{toast}</span>
-          </div>
-        )}
+        <AppToast
+          message={toast}
+          icon={<AlertCircle className="w-4 h-4 text-[#2563EB] shrink-0" />}
+        />
 
         {/* ─── QUEST PATH CONTAINER ─── */}
         <main className="px-2 min-[360px]:px-3 pt-4 min-[360px]:pt-5 relative">
@@ -479,9 +478,6 @@ export default function RoadmapPage({ onNavigate, onLevelOpenChange, resumeActio
                 </h2>
                 <Sparkles className="w-3.5 h-3.5 min-[360px]:w-4 min-[360px]:h-4 text-[#FFD800] shrink-0" />
               </div>
-              <p className="text-[10.5px] min-[360px]:text-[11px] font-medium text-white/75 mt-0.5">
-                {roadmapLevels.length} {t('ta level')}
-              </p>
             </div>
           </div>
 

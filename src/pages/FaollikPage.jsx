@@ -28,6 +28,7 @@ import {
   sotibOlMuz,
 } from '../lib/faollik';
 import { useAccountStats } from '../lib/useAccountStats';
+import AppToast from '../components/AppToast';
 import AccountValue from '../components/AccountValue';
 
 const ITEM_WIDTH = 48;
@@ -966,11 +967,7 @@ export default function FaollikPage({ route, onNavigate, onContinueReading }) {
         </div>
       )}
 
-      {toast && (
-        <div role="status" className="fixed bottom-6 left-1/2 z-[400] -translate-x-1/2 rounded-full bg-[#2A2A2A] px-4 py-2.5 text-sm font-semibold text-white shadow-lg">
-          {toast}
-        </div>
-      )}
+      <AppToast message={toast} variant="dark" />
     </div>
   );
 }

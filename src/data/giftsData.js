@@ -1,199 +1,163 @@
 export const giftsData = [
-  // 500 tangalik giftlar
+  // 1-guruh
   {
-    id: 'gift-500-1',
+    id: 'toj',
     title: 'Qirollik Toji',
     category: 'Sovg\'alar',
-    price: 500,
     image: '/gifts/500.png',
-    isAvailable: true,
     animClass: 'anim-glow',       // toj — oltin nur
     animDelay: '0s',
   },
   {
-    id: 'gift-500-2',
-    title: 'Sehrli Quti',
+    id: 'sovga_qutisi',
+    title: 'Sovg‘a Qutisi',
     category: 'Sovg\'alar',
-    price: 500,
     image: '/gifts/500 (2).png',
-    isAvailable: true,
     animClass: 'anim-wiggle',     // sovg'a qutisi — tebranadi
     animDelay: '0.4s',
   },
   {
-    id: 'gift-500-3',
+    id: 'raketa',
     title: 'Kosmik Raketa',
     category: 'Sovg\'alar',
-    price: 500,
     image: '/gifts/500 (3).png',
-    isAvailable: true,
     animClass: 'anim-rocket',     // raketa — yuqoriga ko'tariladi
     animDelay: '0.8s',
   },
   {
-    id: 'gift-500-4',
-    title: 'Gullar Dastasi',
+    id: 'guldasta',
+    title: 'Guldasta',
     category: 'Sovg\'alar',
-    price: 500,
     image: '/gifts/500 (4).png',
-    isAvailable: true,
-    animClass: 'anim-wiggle',     // gul dastasi — tebranadi
+    animClass: 'anim-wiggle',     // guldasta — tebranadi
     animDelay: '1.2s',
   },
   {
-    id: 'gift-500-5',
-    title: 'Oltin Yulduz',
+    id: 'kubok',
+    title: 'Zafar Kubogi',
     category: 'Sovg\'alar',
-    price: 500,
     image: '/gifts/500 (5).png',
-    isAvailable: true,
-    animClass: 'anim-glow',       // yulduz — yonib-o'chadi
+    animClass: 'anim-glow',       // kubok — oltin nur
     animDelay: '1.6s',
   },
 
-  // 800 tangalik giftlar
+  // 2-guruh
   {
-    id: 'gift-800-1',
-    title: 'Qadimiy Bitik',
+    id: 'qadimiy_xat',
+    title: 'Qadimiy Xat',
     category: 'Tarixiy',
-    price: 800,
     image: '/gifts/800.png',
-    isAvailable: true,
     animClass: 'anim-breathe',    // o'ram — nafas oladi
     animDelay: '0.2s',
   },
   {
-    id: 'gift-800-2',
-    title: 'Tarixiy Qalam',
+    id: 'olmos',
+    title: 'Olmos',
     category: 'Tarixiy',
-    price: 800,
     image: '/gifts/800 (2).png',
-    isAvailable: true,
-    animClass: 'anim-breathe',    // qalam — nafas oladi
+    animClass: 'anim-glow',       // olmos — nur taratadi
     animDelay: '0.6s',
   },
   {
-    id: 'gift-800-3',
-    title: 'Sehrli Kitob',
+    id: 'ayiqcha',
+    title: 'Ayiqcha',
     category: 'Tarixiy',
-    price: 800,
     image: '/gifts/800 (3).png',
-    isAvailable: true,
-    animClass: 'anim-glow',       // kitob — yonib-o'chadi
+    animClass: 'anim-breathe',    // ayiqcha — nafas oladi
     animDelay: '1.0s',
   },
   {
-    id: 'gift-800-4',
-    title: 'Buyuk Qalqon',
+    id: 'sakura',
+    title: 'Sakura',
     category: 'Tarixiy',
-    price: 800,
     image: '/gifts/800 (4).png',
-    isAvailable: true,
-    animClass: 'anim-breathe',    // qalqon — nafas oladi
+    animClass: 'anim-breathe',    // sakura — nafas oladi
     animDelay: '1.4s',
   },
   {
-    id: 'gift-800-5',
-    title: 'Zafar Kubogi',
+    id: 'feniks',
+    title: 'Feniks',
     category: 'Tarixiy',
-    price: 800,
     image: '/gifts/800 (5).png',
-    isAvailable: true,
-    animClass: 'anim-glow',       // kubok — oltin nur
+    animClass: 'anim-float',      // feniks — suzadi
     animDelay: '1.8s',
   },
 
-  // 1000 tangalik giftlar
+  // 3-guruh
   {
-    id: 'gift-1000-1',
-    title: 'Qanotli Tulpor',
+    id: 'pegas',
+    title: 'Pegas',
     category: 'Afsonaviy',
-    price: 1000,
     image: '/gifts/1000.png',
-    isAvailable: true,
     animClass: 'anim-float',      // pegas — suzadi
     animDelay: '0s',
   },
   {
-    id: 'gift-1000-2',
-    title: 'Oltin Qanot',
+    id: 'sfinks',
+    title: 'Sfinks',
     category: 'Afsonaviy',
-    price: 1000,
     image: '/gifts/1000 (2).png',
-    isAvailable: true,
-    animClass: 'anim-float',      // qanot — suzadi
+    animClass: 'anim-breathe',    // sfinks — nafas oladi
     animDelay: '0.5s',
   },
   {
-    id: 'gift-1000-3',
-    title: 'Afsonaviy Qilich',
+    id: 'ajdar',
+    title: 'Ajdar',
     category: 'Afsonaviy',
-    price: 1000,
     image: '/gifts/1000 (3).png',
-    isAvailable: true,
-    animClass: 'anim-glow',       // qilich — oltin nur
+    animClass: 'anim-glow',       // ajdar — oltin nur
     animDelay: '1.0s',
   },
   {
-    id: 'gift-1000-4',
-    title: 'Sehrli Kristall',
+    id: 'qum_soati',
+    title: 'Qum Soati',
     category: 'Afsonaviy',
-    price: 1000,
     image: '/gifts/1000 (4).png',
-    isAvailable: true,
-    animClass: 'anim-glow',       // kristall — oltin nur
+    animClass: 'anim-glow',       // qum soati — oltin nur
     animDelay: '1.5s',
   },
   {
-    id: 'gift-1000-5',
-    title: 'Feniks Qushi',
+    id: 'qasr',
+    title: 'Qasr',
     category: 'Afsonaviy',
-    price: 1000,
     image: '/gifts/1000 (5).png',
-    isAvailable: true,
-    animClass: 'anim-float',      // feniks — suzadi
+    animClass: 'anim-float',      // qasr — suzadi
     animDelay: '2.0s',
   },
 
-  // 15000 tangalik giftlar
+  // 4-guruh
   {
-    id: 'gift-15000-1',
-    title: 'Imperator Medali',
+    id: 'oltin_tanga',
+    title: 'Oltin Tanga',
     category: 'Eksklyuziv',
-    price: 15000,
     image: '/gifts/15000.png',
-    isAvailable: true,
-    animClass: 'anim-spin',       // tanga/medal — aylanadi
+    animClass: 'anim-spin',       // tanga — aylanadi
     animDelay: '0s',
   },
   {
-    id: 'gift-15000-2',
-    title: 'Oltin Taxt',
+    id: 'dubulga',
+    title: 'Dubulga',
     category: 'Eksklyuziv',
-    price: 15000,
     image: '/gifts/15000 (2).png',
-    isAvailable: true,
-    animClass: 'anim-glow',       // taxt — oltin nur
+    animClass: 'anim-glow',       // dubulga — oltin nur
     animDelay: '0.7s',
   },
   {
-    id: 'gift-15000-3',
-    title: 'Afsonaviy Xazina',
+    id: 'sehrli_chiroq',
+    title: 'Sehrli Chiroq',
     category: 'Eksklyuziv',
-    price: 15000,
     image: '/gifts/15000 (3).png',
-    isAvailable: true,
-    animClass: 'anim-glow',       // xazina — oltin nur
+    animClass: 'anim-glow',       // chiroq — oltin nur
     animDelay: '1.3s',
   },
   {
-    id: 'gift-15000-4',
-    title: 'Abadiy Mash\'ala',
+    id: 'taxt',
+    title: 'Oltin Taxt',
     category: 'Eksklyuziv',
-    price: 15000,
     image: '/gifts/15000 (4).png',
-    isAvailable: true,
-    animClass: 'anim-glow',       // mash'ala — yonib-o'chadi
+    animClass: 'anim-glow',       // taxt — oltin nur
     animDelay: '1.9s',
   },
 ];
+
+export const giftsById = Object.fromEntries(giftsData.map((gift) => [gift.id, gift]));

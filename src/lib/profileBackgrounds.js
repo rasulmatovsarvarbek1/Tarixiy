@@ -1,13 +1,17 @@
 import { supabase } from './supabase';
-import { profileBackgrounds } from '../data/profileBackgrounds';
+import {
+  DEFAULT_PROFILE_BACKGROUND_ID,
+  isPaidProfileBackgroundId,
+  normalizeProfileBackgroundId,
+  profileBackgrounds,
+} from '../data/profileBackgrounds';
 import { updateHolatTanga } from './faollik';
 
 const freeBackgroundIds = profileBackgrounds
-  .filter((background) => background.id < 10)
+  .filter((background) => !isPaidProfileBackgroundId(background.id))
   .map((background) => background.id);
-const validBackgroundIds = new Set(profileBackgrounds.map((background) => background.id));
 const paidBackgroundIds = new Set(profileBackgrounds
-  .filter((background) => background.id >= 10)
+  .filter((background) => isPaidProfileBackgroundId(background.id))
   .map((background) => background.id));
 
 function parseReturnedTanga(data) {
@@ -43,7 +47,7 @@ async function getCurrentUserId() {
 export async function loadProfileBackgroundState() {
   if (!supabase) {
     return {
-      selectedId: null,
+      selectedId: DEFAULT_PROFILE_BACKGROUND_ID,
       ownedIds: freeBackgroundIds,
       pricesById: {},
       activeIds: [],
@@ -75,15 +79,7 @@ export async function loadProfileBackgroundState() {
     throw new Error(`Sotib olingan fonlarni yuklab bo‘lmadi: ${ownedRes.error.message}`);
   }
 
-  const storedSelectedId = profileRes.data?.tanlangan_fon == null
-    ? null
-    : Number(profileRes.data.tanlangan_fon);
-  if (
-    storedSelectedId !== null
-    && (!Number.isInteger(storedSelectedId) || !validBackgroundIds.has(storedSelectedId))
-  ) {
-    throw new Error('Profil fonlari server javobida yaroqsiz ID bor.');
-  }
+  const storedSelectedId = normalizeProfileBackgroundId(profileRes.data?.tanlangan_fon);
 
   const pricesById = {};
   const activeIds = [];
@@ -119,19 +115,16 @@ export async function saveProfileBackground(backgroundId, ownedIds = []) {
   if (!supabase) {
     throw new Error('Profil fonini akkountga saqlash uchun tizimga Supabase orqali kirish kerak.');
   }
-  if (
-    backgroundId !== null
-    && (!Number.isInteger(backgroundId)
-      || (!freeBackgroundIds.includes(backgroundId) && !ownedIds.includes(backgroundId)))
-  ) {
+  const normalizedId = normalizeProfileBackgroundId(backgroundId);
+  if (!freeBackgroundIds.includes(normalizedId) && !ownedIds.includes(normalizedId)) {
     throw new Error('Bu profil fonini tanlash uchun avval sotib oling.');
   }
 
-  const pFon = backgroundId === null ? null : String(backgroundId);
-  const { error } = await supabase.rpc('fon_tanlash', { p_fon: pFon });
+  const { error } = await supabase.rpc('fon_tanlash', { p_fon: String(normalizedId) });
   if (error) {
     throw new Error(`Profil fonini saqlab bo‘lmadi: ${error.message}`);
   }
+  return normalizedId;
 }
 
 export async function purchaseProfileBackground(backgroundId) {

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeft, RefreshCw, Trophy, Zap } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useLanguage } from '../lib/language';
+import PublicProfilePage from './PublicProfilePage';
 
 function parseRankingResponse(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !Array.isArray(value.top)) {
@@ -32,6 +33,7 @@ function parseRankingResponse(value) {
 
     return {
       orin,
+      raqam: entry.raqam ?? null,
       ism: entry.ism,
       tahallus: typeof entry.tahallus === 'string' && entry.tahallus.trim()
         ? entry.tahallus.trim()
@@ -91,15 +93,16 @@ function RankingAvatar({ entry, imageAllowed, size = 'normal' }) {
   );
 }
 
-function RankingRow({ entry, index, featured = false, t }) {
+function RankingRow({ entry, index, featured = false, onSelect, t }) {
   const rowStyle = entry.men
     ? 'border-[#E8B84B] bg-[#FFFBEB]'
     : featured
       ? 'border-[#FDE68A] bg-[#FFFBEB]'
       : 'border-[#E2E8F0] bg-white';
+  const clickable = entry.raqam != null && typeof onSelect === 'function';
 
-  return (
-    <article className={`flex min-w-0 items-center gap-2.5 rounded-2xl border p-3 shadow-sm ${rowStyle}`}>
+  const rowContent = (
+    <>
       <span className="w-9 shrink-0 text-center text-sm font-black tabular-nums text-[#475569]">
         #{entry.orin}
       </span>
@@ -109,7 +112,7 @@ function RankingRow({ entry, index, featured = false, t }) {
         imageAllowed={index < 20}
         size={featured ? 'large' : 'normal'}
       />
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 text-left">
         <div className="flex min-w-0 items-center gap-1.5">
           <p className="truncate text-sm font-bold text-[#0F172A]">{entry.ism}</p>
           {entry.men && (
@@ -129,6 +132,24 @@ function RankingRow({ entry, index, featured = false, t }) {
         </p>
         <span className="text-[10px] font-semibold text-[#64748B]">{t('XP')}</span>
       </div>
+    </>
+  );
+
+  if (clickable) {
+    return (
+      <button
+        type="button"
+        onClick={() => onSelect(entry)}
+        className={`flex w-full min-w-0 items-center gap-2.5 rounded-2xl border p-3 shadow-sm transition hover:border-[#CBD5E1] active:scale-[0.98] cursor-pointer ${rowStyle}`}
+      >
+        {rowContent}
+      </button>
+    );
+  }
+
+  return (
+    <article className={`flex min-w-0 items-center gap-2.5 rounded-2xl border p-3 shadow-sm ${rowStyle}`}>
+      {rowContent}
     </article>
   );
 }
@@ -163,6 +184,7 @@ export default function RankingPage({ onBack }) {
   const { t } = useLanguage();
   const [period, setPeriod] = useState('hafta');
   const [retryToken, setRetryToken] = useState(0);
+  const [viewingProfileRaqam, setViewingProfileRaqam] = useState(null);
   const [request, setRequest] = useState({
     period: 'hafta',
     status: 'loading',
@@ -311,6 +333,7 @@ export default function RankingPage({ onBack }) {
                       entry={entry}
                       index={index}
                       featured={index === 0}
+                      onSelect={(selected) => setViewingProfileRaqam(selected.raqam)}
                       t={t}
                     />
                   ))}
@@ -327,6 +350,7 @@ export default function RankingPage({ onBack }) {
                       key={`${entry.orin}-${globalIndex}`}
                       entry={entry}
                       index={globalIndex}
+                      onSelect={(selected) => setViewingProfileRaqam(selected.raqam)}
                       t={t}
                     />
                   );
@@ -367,6 +391,13 @@ export default function RankingPage({ onBack }) {
           </div>
         )}
       </footer>
+
+      {viewingProfileRaqam !== null && (
+        <PublicProfilePage
+          raqam={viewingProfileRaqam}
+          onBack={() => setViewingProfileRaqam(null)}
+        />
+      )}
     </div>
   );
 }

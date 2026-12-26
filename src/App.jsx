@@ -37,6 +37,8 @@ import {
   loadAll,
 } from './lib/highlights';
 import { loadProfileBackgroundState, saveProfileBackground } from './lib/profileBackgrounds';
+import { normalizeProfileBackgroundId } from './data/profileBackgrounds';
+import { loadGiftsState } from './lib/gifts';
 
 const PENDING_SELECTION_KEY = 'tarixiy:pending-selection';
 const ONBOARDING_SEEN_KEY = 'onboarding_seen';
@@ -98,10 +100,13 @@ function userDataFromProfile(profile, user = null) {
     fullName: getTelegramDisplayName(profile, user),
     phone: '',
     gradeLevel: profile?.sinf || 9,
+    sinf: profile?.sinf ?? null,
+    yonalish: profile?.yonalish || '',
     track: profile?.yonalish === 'dtm' ? 'national_certificate' : 'full_history',
     avatarUrl: profile?.avatar_url || '',
     username,
     profileId: profile?.raqam == null ? '' : String(profile.raqam),
+    selectedBackgroundId: profile?.tanlangan_fon ?? null,
   };
 }
 
@@ -117,7 +122,7 @@ async function loadUserProfile(user) {
   return trackLoadStep('profiles', async () => {
     const { data: profile, error } = await supabase
       .from('profillar')
-      .select('raqam, tahallus, ism, sinf, yonalish, avatar_url')
+      .select('raqam, tahallus, ism, sinf, yonalish, avatar_url, tanlangan_fon')
       .eq('user_id', user.id)
       .maybeSingle();
     if (error) throw error;
@@ -801,13 +806,22 @@ function MainApp({
   const activityPathRef = useRef(activityPath);
   const resumeReaderRef = useRef(null);
   const [profileSubPage, setProfileSubPage] = useState('main');
+  const [premiumLaunch, setPremiumLaunch] = useState(null);
   const [userData, setUserData] = useState(initialUserData);
   const [appTheme, setAppTheme] = useState(getInitialAppTheme);
   const [profileBackgroundState, setProfileBackgroundState] = useState({
-    selectedId: null,
+    selectedId: normalizeProfileBackgroundId(initialUserData?.selectedBackgroundId),
     ownedIds: [],
     pricesById: {},
     activeIds: [],
+    loading: true,
+    error: '',
+  });
+  const [giftsState, setGiftsState] = useState({
+    pricesById: {},
+    activeIds: [],
+    ownedGifts: [],
+    purchaseCounts: {},
     loading: true,
     error: '',
   });
@@ -937,7 +951,7 @@ function MainApp({
         console.error('Profil fonlari yuklanmadi:', error);
         if (active) {
           setProfileBackgroundState({
-            selectedId: null,
+            selectedId: normalizeProfileBackgroundId(initialUserData?.selectedBackgroundId),
             ownedIds: [],
             pricesById: {},
             activeIds: [],
@@ -950,13 +964,13 @@ function MainApp({
     return () => {
       active = false;
     };
-  }, []);
+  }, [profileExists, initialUserData?.profileId, initialUserData?.selectedBackgroundId]);
 
   const handleApplyProfileBackground = async (backgroundId) => {
-    await saveProfileBackground(backgroundId, profileBackgroundState.ownedIds);
+    const savedId = await saveProfileBackground(backgroundId, profileBackgroundState.ownedIds);
     setProfileBackgroundState((current) => ({
       ...current,
-      selectedId: backgroundId,
+      selectedId: savedId,
       error: '',
     }));
   };
@@ -986,6 +1000,71 @@ function MainApp({
     }));
     void handleRefreshProfileBackgrounds();
   };
+
+  useEffect(() => {
+    let active = true;
+    loadGiftsState()
+      .then((state) => {
+        if (active) setGiftsState({ ...state, loading: false, error: '' });
+      })
+      .catch((error) => {
+        console.error('Hadyalar yuklanmadi:', error);
+        if (active) {
+          setGiftsState({
+            pricesById: {},
+            activeIds: [],
+            ownedGifts: [],
+            purchaseCounts: {},
+            loading: false,
+            error: error?.message || 'Hadyalarni yuklab bo‘lmadi.',
+          });
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleRefreshGifts = async () => {
+    try {
+      const state = await loadGiftsState();
+      setGiftsState({ ...state, loading: false, error: '' });
+    } catch (error) {
+      console.error('Hadyalarni yangilab bo‘lmadi:', error);
+    }
+  };
+
+  const handleGiftPurchased = (result) => {
+    if (!result?.giftId) return;
+    setGiftsState((current) => ({
+      ...current,
+      purchaseCounts: {
+        ...current.purchaseCounts,
+        [result.giftId]: (current.purchaseCounts?.[result.giftId] ?? 0) + 1,
+      },
+      ownedGifts: result.recipientRaqam == null
+        ? [
+          {
+            hadya_id: result.giftId,
+            sana: new Date().toISOString(),
+            sovga: false,
+            kimdan_ism: '',
+            kimdan_tahallus: '',
+          },
+          ...current.ownedGifts,
+        ]
+        : current.ownedGifts,
+      error: '',
+    }));
+    void handleRefreshGifts();
+  };
+
+  useEffect(() => {
+    if (activeTab === 'profile') {
+      void handleRefreshGifts();
+    }
+  }, [activeTab]);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -1119,80 +1198,91 @@ function MainApp({
 
         {/* APP — barcha sahifalar mounted bo'lib turadi, faqat ko'rinishi o'zgaradi */}
         <>
-            <main ref={scrollContainerRef} className={`flex-1 ${shouldHideBottomNav ? 'pb-0' : 'pb-20'} bg-white relative overflow-y-auto`}>
+          <main ref={scrollContainerRef} className={`flex-1 ${shouldHideBottomNav ? 'pb-0' : 'pb-20'} bg-white relative overflow-y-auto`}>
 
-              {/* HOME */}
-              <div key={`home-${activeTab}`} style={{ display: activeTab === 'home' && !activityPath && !quizPath ? 'block' : 'none' }} className={`page-transition book-page${homeEnterFromLeftRef.current ? ' page-transition-back' : ''}`}>
-                <HomePage
-                  userData={userData}
-                  onNavigateTab={handleTabChange}
-                  activeSubPage={homeSubPage}
-                  setActiveSubPage={setHomeSubPage}
-                  profileBackgroundState={profileBackgroundState}
-                  onBackgroundPurchased={handleBackgroundPurchased}
-                  onNavigateActivity={navigateActivity}
-                  onNavigateQuiz={navigateQuiz}
-                  onNavigatePremium={() => {
-                    setActiveTab('profile');
-                    setProfileSubPage('premium');
-                  }}
-                />
-              </div>
+            {/* HOME */}
+            <div key={`home-${activeTab}`} style={{ display: activeTab === 'home' && !activityPath && !quizPath ? 'block' : 'none' }} className={`page-transition book-page${homeEnterFromLeftRef.current ? ' page-transition-back' : ''}`}>
+              <HomePage
+                userData={userData}
+                onNavigateTab={handleTabChange}
+                activeSubPage={homeSubPage}
+                setActiveSubPage={setHomeSubPage}
+                profileBackgroundState={profileBackgroundState}
+                onBackgroundPurchased={handleBackgroundPurchased}
+                giftsState={giftsState}
+                onGiftPurchased={handleGiftPurchased}
+                onNavigateActivity={navigateActivity}
+                onNavigateQuiz={navigateQuiz}
+                onNavigatePremium={(intent) => {
+                  if (intent?.promoCode) {
+                    setPremiumLaunch({
+                      token: Date.now(),
+                      planId: intent.planId || '1oy',
+                      promoCode: intent.promoCode,
+                    });
+                  }
+                  setActiveTab('profile');
+                  setProfileSubPage('premium');
+                }}
+              />
+            </div>
 
-              {/* LESSONS */}
-              <div key={`lessons-${activeTab}`} style={{ display: activeTab === 'lessons' && !activityPath && !quizPath ? 'block' : 'none' }} className="page-transition book-page">
-                <RoadmapPage
-                  onLevelOpenChange={setIsLessonOpen}
-                  resumeActionRef={resumeReaderRef}
-                  onNavigate={(dest) => {
-                    if (dest === 'magazin') {
-                      setActiveTab('home');
-                      setHomeSubPage('magazin');
-                      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-                    } else if (dest === 'ranking') {
-                      setActiveTab('home');
-                      setHomeSubPage('/ranking');
-                      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-                    }
-                  }}
-                />
-              </div>
+            {/* LESSONS */}
+            <div key={`lessons-${activeTab}`} style={{ display: activeTab === 'lessons' && !activityPath && !quizPath ? 'block' : 'none' }} className="page-transition book-page">
+              <RoadmapPage
+                onLevelOpenChange={setIsLessonOpen}
+                resumeActionRef={resumeReaderRef}
+                onNavigate={(dest) => {
+                  if (dest === 'magazin') {
+                    setActiveTab('home');
+                    setHomeSubPage('magazin');
+                    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+                  } else if (dest === 'ranking') {
+                    setActiveTab('home');
+                    setHomeSubPage('/ranking');
+                    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+                  }
+                }}
+              />
+            </div>
 
-              {/* RESOURCES / MORE */}
-              <div key={`resources-${activeTab}`} style={{ display: !activityPath && !quizPath && (activeTab === 'resources' || activeTab === 'more') ? 'block' : 'none' }} className="page-transition book-page">
-                <ResourcesPage onGamesOpenChange={setIsResourcesGamesOpen} />
-              </div>
+            {/* RESOURCES / MORE */}
+            <div key={`resources-${activeTab}`} style={{ display: !activityPath && !quizPath && (activeTab === 'resources' || activeTab === 'more') ? 'block' : 'none' }} className="page-transition book-page">
+              <ResourcesPage onGamesOpenChange={setIsResourcesGamesOpen} />
+            </div>
 
-              {/* PROFILE */}
-              <div key={`profile-${activeTab}`} style={{ display: activeTab === 'profile' && !activityPath && !quizPath ? 'block' : 'none' }} className="page-transition book-page">
-                <ProfilePage
-                  userData={userData}
-                  onUpdateUserData={setUserData}
-                  profileBackgroundState={profileBackgroundState}
-                  onApplyProfileBackground={handleApplyProfileBackground}
-                  currentPage={profileSubPage}
-                  setCurrentPage={setProfileSubPage}
-                  appTheme={appTheme}
-                  onAppThemeChange={setAppTheme}
-                  onLogout={onLogout}
-                />
-              </div>
+            {/* PROFILE */}
+            <div key={`profile-${activeTab}`} style={{ display: activeTab === 'profile' && !activityPath && !quizPath ? 'block' : 'none' }} className="page-transition book-page">
+              <ProfilePage
+                userData={userData}
+                onUpdateUserData={setUserData}
+                profileBackgroundState={profileBackgroundState}
+                onApplyProfileBackground={handleApplyProfileBackground}
+                giftsState={giftsState}
+                currentPage={profileSubPage}
+                setCurrentPage={setProfileSubPage}
+                premiumLaunch={premiumLaunch}
+                appTheme={appTheme}
+                onAppThemeChange={setAppTheme}
+                onLogout={onLogout}
+              />
+            </div>
 
-              {activityPath && !quizPath && (
-                <FaollikPage
-                  route={activityPath}
-                  onNavigate={navigateActivity}
-                  onContinueReading={continueReading}
-                />
-              )}
-
-              {quizPath && <QuizPage onNavigateHome={leaveQuiz} />}
-
-            </main>
-
-            {!shouldHideBottomNav && (
-              <BottomNav activeTab={activeTab} onTabChange={handleTabChange} />
+            {activityPath && !quizPath && (
+              <FaollikPage
+                route={activityPath}
+                onNavigate={navigateActivity}
+                onContinueReading={continueReading}
+              />
             )}
+
+            {quizPath && <QuizPage onNavigateHome={leaveQuiz} />}
+
+          </main>
+
+          {!shouldHideBottomNav && (
+            <BottomNav activeTab={activeTab} onTabChange={handleTabChange} />
+          )}
         </>
         {isUsernameSheetOpen && createPortal(
           <div className="pointer-events-none fixed inset-0 z-[10000] flex items-end justify-center">
@@ -1235,13 +1325,12 @@ function MainApp({
                   {usernameStatusText && (
                     <p
                       role="status"
-                      className={`mt-1.5 text-xs font-bold ${
-                        usernameStatus === 'available'
+                      className={`mt-1.5 text-xs font-bold ${usernameStatus === 'available'
                           ? 'text-emerald-600'
                           : usernameStatus === 'taken' || usernameStatus === 'invalid' || usernameStatus === 'error'
                             ? 'text-red-600'
                             : 'text-[#64748B]'
-                      }`}
+                        }`}
                     >
                       {usernameStatusText}
                     </p>
