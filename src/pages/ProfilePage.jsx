@@ -39,6 +39,8 @@ import {
 } from '../data/profileBackgrounds';
 import { giftsById } from '../data/giftsData';
 import AppToast from '../components/AppToast';
+import PremiumAvatar from '../components/PremiumAvatar';
+import SuccessCheck from '../components/SuccessCheck';
 import { supabase } from '../lib/supabase';
 import '../styles/giftAnimations.css';
 import {
@@ -94,6 +96,7 @@ export default function ProfilePage({
   appTheme = 'system',
   onAppThemeChange = () => {},
   premiumLaunch = null,
+  onNavigateHome = () => {},
 }) {
   const { language, setLanguage, t } = useLanguage();
   // Navigation stack state: 'main' | 'settings_menu' | 'edit_profile' | 'donate' | 'gifts' | 'send_gift' | 'empty_page'
@@ -118,6 +121,7 @@ export default function ProfilePage({
 
   // Har bir sahifaga kirilganda sahifa avtomatik eng tepasiga ko'tariladi
   const navigateTo = (page, source = null) => {
+    if (page === 'premium') setPremiumStage('plans');
     if (page === 'edit_profile' && source) {
       setEditProfileSource(source);
     }
@@ -496,6 +500,7 @@ export default function ProfilePage({
      2. PREMIUM OBUNA SAHIFASI (Tarifni tanlang)
   ═══════════════════════════════════════════════════════════════ */
   const [selectedPlan, setSelectedPlan] = useState('12oy');
+  const [premiumStage, setPremiumStage] = useState('plans');
   const [tariffs, setTariffs] = useState([]);
   const [tariffsLoading, setTariffsLoading] = useState(false);
   const [tariffsError, setTariffsError] = useState('');
@@ -503,8 +508,23 @@ export default function ProfilePage({
   const [promoError, setPromoError] = useState('');
   const [promoChecking, setPromoChecking] = useState(false);
   const [appliedPromo, setAppliedPromo] = useState(null);
+  const [promoSuggestionsOpen, setPromoSuggestionsOpen] = useState(false);
+  const [copiedCard, setCopiedCard] = useState('');
+  const [receiptFile, setReceiptFile] = useState(null);
+  const [receiptError, setReceiptError] = useState('');
+  const [receiptSending, setReceiptSending] = useState(false);
+  const [showReceiptSuccess, setShowReceiptSuccess] = useState(false);
+  const [paymentStatus, setPaymentStatus] = useState('loading');
+  const [premiumUntil, setPremiumUntil] = useState(userData?.premiumUntil || null);
+  const receiptInputRef = useRef(null);
+  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState('');
   const consumedLaunchRef = useRef(null);
   const promoRequestRef = useRef(0);
+
+  useEffect(() => {
+    setPremiumUntil(userData?.premiumUntil || null);
+  }, [userData?.premiumUntil]);
+  const isPremiumActive = Boolean(premiumUntil && new Date(premiumUntil).getTime() > Date.now());
 
   const checkPromo = async (rawCode) => {
     const kod = String(rawCode ?? '').trim();
@@ -531,6 +551,11 @@ export default function ProfilePage({
       if (!row?.tarif_id || !Number.isFinite(narx)) {
         setAppliedPromo(null);
         setPromoError(t('Promokod topilmadi'));
+        return;
+      }
+      if (String(row.tarif_id) !== selectedPlan) {
+        setAppliedPromo(null);
+        setPromoError(t('Bu promokod tanlangan tarifga mos emas'));
         return;
       }
       const canonical = String(row.kod || kod);
@@ -586,9 +611,133 @@ export default function ProfilePage({
     consumedLaunchRef.current = premiumLaunch.token;
     setSelectedPlan(premiumLaunch.planId || '1oy');
     setPromoCode(premiumLaunch.promoCode);
+    setPremiumStage('plans');
     setPromoError('');
-    checkPromo(premiumLaunch.promoCode);
   }, [currentPage, premiumLaunch]);
+
+  useEffect(() => {
+    if (currentPage !== 'premium' || premiumStage !== 'payment' || !premiumLaunch?.promoCode) return;
+    if (consumedLaunchRef.current !== premiumLaunch.token) return;
+    checkPromo(premiumLaunch.promoCode);
+  }, [currentPage, premiumStage, premiumLaunch]);
+
+  const copyPaymentCard = async (number, cardId) => {
+    try {
+      await navigator.clipboard.writeText(number.replaceAll(' ', ''));
+      setCopiedCard(cardId);
+      window.setTimeout(() => setCopiedCard((value) => value === cardId ? '' : value), 1800);
+    } catch {
+      setPromoError(t('Nusxalab bo\'lmadi'));
+    }
+  };
+
+  useEffect(() => {
+    if (!receiptFile) {
+      setReceiptPreviewUrl('');
+      return undefined;
+    }
+    const previewUrl = URL.createObjectURL(receiptFile);
+    setReceiptPreviewUrl(previewUrl);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [receiptFile]);
+
+  const refreshPaymentStatus = async () => {
+    if (!supabase) {
+      setPaymentStatus('idle');
+      return;
+    }
+    setPaymentStatus('loading');
+    try {
+      const [{ data: applications, error: applicationsError }, { data: authData }] = await Promise.all([
+        supabase
+          .from('tolov_arizalari')
+          .select('holat,summa,yaratilgan')
+          .order('yaratilgan', { ascending: false })
+          .limit(1),
+        supabase.auth.getUser(),
+      ]);
+      if (applicationsError) throw applicationsError;
+      const latestApplication = Array.isArray(applications) ? applications[0] : null;
+      const userId = authData?.user?.id;
+      if (userId) {
+        const { data: profile, error: profileError } = await supabase
+          .from('profillar')
+          .select('premium_gacha')
+          .eq('user_id', userId)
+          .maybeSingle();
+        if (profileError) throw profileError;
+        setPremiumUntil(profile?.premium_gacha || null);
+        onUpdateUserData?.({ ...userData, premiumUntil: profile?.premium_gacha || null });
+      }
+      if (latestApplication?.holat === 'kutilmoqda') {
+        setPaymentStatus('pending');
+      } else if (latestApplication?.holat === 'rad') {
+        setPaymentStatus('rejected');
+      } else {
+        setPaymentStatus('idle');
+      }
+    } catch (error) {
+      setPaymentStatus('idle');
+      setReceiptError(error?.message || t('To\'lov holatini tekshirib bo\'lmadi'));
+    }
+  };
+
+  useEffect(() => {
+    if (currentPage === 'premium' && premiumStage === 'payment') {
+      void refreshPaymentStatus();
+    }
+  }, [currentPage, premiumStage]);
+
+  const handleReceiptSelection = (file) => {
+    setReceiptError('');
+    if (!file) {
+      setReceiptFile(null);
+      return;
+    }
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      setReceiptFile(null);
+      setReceiptError(t('Chek jpg, png yoki webp bo\'lishi kerak'));
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setReceiptFile(null);
+      setReceiptError(t('Chek 5 MB dan oshmasligi kerak'));
+      return;
+    }
+    setReceiptFile(file);
+  };
+
+  const submitReceipt = async () => {
+    if (!receiptFile || receiptSending || promoChecking || paymentStatus === 'pending' || paymentStatus === 'loading') return;
+    setReceiptSending(true);
+    setReceiptError('');
+    try {
+      if (!supabase) throw new Error(t('Supabase ulanishi sozlanmagan.'));
+      const formData = new FormData();
+      formData.append('chek', receiptFile);
+      formData.append('tarif', selectedPlan);
+      formData.append('kod', appliedPromo?.tarif_id === selectedPlan ? appliedPromo.kod : '');
+      const { error } = await supabase.functions.invoke('chek', { body: formData });
+      if (error) {
+        let message = error.message || t('Chekni yuborib bo\'lmadi');
+        try {
+          const responseBody = await error.context?.json?.();
+          if (typeof responseBody?.error === 'string' && responseBody.error) message = responseBody.error;
+        } catch {
+          // Use the function error message when the response body is unavailable.
+        }
+        throw new Error(message);
+      }
+      setShowReceiptSuccess(true);
+      window.dispatchEvent(new Event('tarixiy:receipt-sent'));
+      await refreshPaymentStatus();
+    } catch (error) {
+      setReceiptError(error?.message || t('Chekni yuborib bo\'lmadi'));
+    } finally {
+      setReceiptSending(false);
+    }
+  };
 
   const monthlyPrice = tariffs.find((item) => item.id === '1oy')?.narx;
   const premiumPlans = tariffs.map((item) => {
@@ -604,6 +753,116 @@ export default function ProfilePage({
       features,
     };
   });
+
+  if (currentPage === 'premium' && premiumStage === 'payment') {
+    const selectedTariff = tariffs.find((item) => item.id === selectedPlan);
+    const hasMatchingPromo = appliedPromo?.tarif_id === selectedPlan;
+    return (
+      <div className="w-full max-w-md mx-auto min-h-screen bg-white text-[#1E293B] flex flex-col page-transition">
+        {showReceiptSuccess && <SuccessCheck onClose={() => { setShowReceiptSuccess(false); onNavigateHome(); }} />}
+        {renderToast()}
+        {renderLangModal()}
+        <div className="px-4 sm:px-5 pt-10 sm:pt-12 pb-4">
+          <div className="flex items-center gap-3">
+            <button type="button" onClick={() => { setAppliedPromo(null); setPremiumStage('plans'); }} className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-[#1E293B] active:scale-95 transition cursor-pointer shrink-0 shadow-sm" aria-label={t('Orqaga')}>
+              <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5" />
+            </button>
+            <h1 className="text-lg sm:text-xl font-bold text-[#0F172A]">{t('To\'lov')}</h1>
+          </div>
+        </div>
+        <div className="px-4 sm:px-5 space-y-4">
+          <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 flex items-center justify-between">
+            <span className="font-bold text-[#0F172A]">{selectedTariff ? t(`${Number(selectedTariff.oy)} oy`) : ''}</span>
+            <div className="flex items-baseline gap-2">
+              {hasMatchingPromo && <span className="text-sm font-bold text-[#059669]">{formatTariffPrice(appliedPromo.narx)} so'm</span>}
+              <span className={`${hasMatchingPromo ? 'text-xs text-[#D97706] line-through' : 'text-base'} font-black text-[#0F172A]`}>{formatTariffPrice(selectedTariff?.narx)} so'm</span>
+            </div>
+          </div>
+          <div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={promoCode}
+                onFocus={() => setPromoSuggestionsOpen(selectedPlan === '1oy')}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setPromoCode(next);
+                  setPromoError('');
+                  setAppliedPromo((current) => current && current.kod.trim().toLowerCase() === next.trim().toLowerCase() ? current : null);
+                }}
+                onKeyDown={(event) => { if (event.key === 'Enter') checkPromo(promoCode); }}
+                placeholder={t('Promokod')}
+                autoCapitalize="characters"
+                className="min-w-0 flex-1 px-3 sm:px-4 py-2.5 sm:py-3 bg-white border border-[#E2E8F0] focus:border-[#E8B84B] rounded-xl text-xs sm:text-sm text-[#0F172A] placeholder-[#94A3B8] outline-none transition"
+              />
+              <button type="button" onClick={() => checkPromo(promoCode)} disabled={promoChecking} className="shrink-0 px-4 rounded-xl bg-[#0F172A] text-white text-xs sm:text-sm font-bold disabled:opacity-60 cursor-pointer">{t("Qo'llash")}</button>
+            </div>
+            {promoSuggestionsOpen && selectedPlan === '1oy' && (
+              <div className="mt-2 rounded-xl border border-[#E2E8F0] bg-white p-3 shadow-sm">
+                <p className="text-xs text-[#64748B] mb-2">{t('Sizda 1 ta promokod bor')}</p>
+                <button type="button" onClick={() => { setPromoCode('TARIXIY29'); setPromoSuggestionsOpen(false); checkPromo('TARIXIY29'); }} className="text-sm font-bold text-[#0F172A]">TARIXIY29</button>
+              </div>
+            )}
+            {promoError && <p className="mt-1.5 text-[11px] sm:text-xs text-[#EF4444]">{promoError}</p>}
+          </div>
+          <div className="space-y-3">
+            {[
+              { id: 'uzcard', name: 'UZCARD', number: '5614 6821 1537 1017' },
+              { id: 'visa', name: 'VISA', number: '4023 0605 3435 5028' },
+            ].map((card) => (
+              <div key={card.id} className="rounded-2xl border border-[#E2E8F0] p-4">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="font-black text-[#0F172A]">{card.name}</span>
+                  <button type="button" onClick={() => copyPaymentCard(card.number, card.id)} className="rounded-lg bg-[#F1F5F9] px-3 py-1.5 text-xs font-bold text-[#334155]">{copiedCard === card.id ? t('Nusxalandi') : t('Nusxalash')}</button>
+                </div>
+                <p className="font-mono text-base tracking-wide text-[#0F172A]">{card.number}</p>
+                <p className="mt-2 text-xs text-[#64748B]">AKMALXON SAIDMURODOV</p>
+              </div>
+            ))}
+          </div>
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4">
+            {premiumUntil && new Date(premiumUntil).getTime() > Date.now() ? (
+              <p className="mb-3 text-sm font-bold text-[#059669]">
+                {t('Premium {date} gacha faol', { date: new Date(premiumUntil).toLocaleDateString() })}
+              </p>
+            ) : paymentStatus === 'pending' ? (
+              <p className="mb-3 text-sm font-bold text-[#D97706]">{t('Chek tekshirilmoqda')}</p>
+            ) : paymentStatus === 'rejected' ? (
+              <p className="mb-3 text-sm font-bold text-[#DC2626]">{t('Chek tasdiqlanmadi, qayta yuboring')}</p>
+            ) : null}
+            {paymentStatus === 'loading' && <p className="mb-3 text-xs text-[#64748B]">{t('Yuklanmoqda...')}</p>}
+            <input
+              ref={receiptInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={(event) => handleReceiptSelection(event.target.files?.[0] || null)}
+            />
+            <button
+              type="button"
+              disabled={paymentStatus === 'pending' || paymentStatus === 'loading' || Boolean(premiumUntil && new Date(premiumUntil).getTime() > Date.now())}
+              onClick={() => receiptInputRef.current?.click()}
+              className="w-full rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-3 py-3 text-sm font-semibold text-[#334155] disabled:opacity-50"
+            >
+              {receiptFile ? receiptFile.name : t('Chek rasmini tanlang')}
+            </button>
+            {receiptPreviewUrl && (
+              <img src={receiptPreviewUrl} alt={t('Chek rasmi oldindan ko\'rinishi')} className="mt-3 max-h-64 w-full rounded-xl border border-[#E2E8F0] object-contain" />
+            )}
+            {receiptError && <p className="mt-2 text-xs text-[#DC2626]">{receiptError}</p>}
+            <button
+              type="button"
+              disabled={!receiptFile || receiptSending || promoChecking || paymentStatus === 'pending' || paymentStatus === 'loading' || Boolean(premiumUntil && new Date(premiumUntil).getTime() > Date.now())}
+              onClick={submitReceipt}
+              className="mt-3 w-full rounded-xl bg-[#0F766E] px-4 py-3 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {receiptSending ? t('Yuborilmoqda...') : t('Chekni yuborish')}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (currentPage === 'premium') {
     return (
@@ -626,40 +885,6 @@ export default function ProfilePage({
           <p className="text-[11px] sm:text-xs text-[#64748B] text-center leading-relaxed">
             {t("O'zingizga qulay muddatni tanlang va barcha darslardan to'liq cheklovlarsiz foydalaning")}
           </p>
-        </div>
-
-        <div className="px-4 sm:px-5 pb-3">
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={promoCode}
-              onChange={(event) => {
-                const next = event.target.value;
-                setPromoCode(next);
-                setPromoError('');
-                setAppliedPromo((current) => (
-                  current && current.kod.trim().toLowerCase() === next.trim().toLowerCase() ? current : null
-                ));
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') checkPromo(promoCode);
-              }}
-              placeholder={t('Promokod')}
-              autoCapitalize="characters"
-              className="min-w-0 flex-1 px-3 sm:px-4 py-2.5 sm:py-3 bg-white border border-[#E2E8F0] focus:border-[#E8B84B] rounded-xl text-xs sm:text-sm text-[#0F172A] placeholder-[#94A3B8] outline-none transition"
-            />
-            <button
-              type="button"
-              onClick={() => checkPromo(promoCode)}
-              disabled={promoChecking}
-              className="shrink-0 px-4 rounded-xl bg-[#0F172A] text-white text-xs sm:text-sm font-bold disabled:opacity-60 cursor-pointer"
-            >
-              {t("Qo'llash")}
-            </button>
-          </div>
-          {promoError && (
-            <p className="mt-1.5 text-[11px] sm:text-xs text-[#EF4444]">{promoError}</p>
-          )}
         </div>
 
         {/* Plans list */}
@@ -748,7 +973,7 @@ export default function ProfilePage({
         <div className="px-4 sm:px-5 pb-8 pt-3 bg-white border-t border-[#F1F5F9]">
           <button
             type="button"
-            onClick={() => showToast("Hozirda ta'mirlash ishlari olib borilmoqda")}
+            onClick={() => setPremiumStage('payment')}
             className="w-full py-4 rounded-2xl bg-[#E8B84B] hover:bg-[#D4A437] text-[#0C0F18] font-bold text-sm sm:text-base shadow-lg shadow-[#E8B84B]/30 active:scale-[0.98] transition cursor-pointer flex items-center justify-center gap-2"
           >
             {t('Davom etish →')}
@@ -897,13 +1122,15 @@ export default function ProfilePage({
             className="absolute -bottom-14 left-1/2 h-28 w-28 -translate-x-1/2 rounded-full border-4 border-white bg-[#F1F5F9] shadow-lg"
             aria-label={t('Profil rasmini o‘zgartirish')}
           >
-            {avatarUrl ? (
-              <img src={avatarUrl} alt={t('Profil rasmi')} className="h-full w-full rounded-full object-cover" />
-            ) : (
-              <span className="flex h-full w-full items-center justify-center text-4xl font-black text-[#1E40AF]">
-                {profileForm.firstName?.trim()?.[0]?.toUpperCase() || 'U'}
-              </span>
-            )}
+            <PremiumAvatar
+              src={avatarUrl}
+              alt={t('Profil rasmi')}
+              fallback={profileForm.firstName?.trim()?.[0]?.toUpperCase() || 'U'}
+              premium={isPremiumActive}
+              size={112}
+              className="h-full w-full"
+              fallbackClassName="text-4xl font-black text-[#1E40AF]"
+            />
             <span className="absolute -right-1 -top-1 flex h-9 w-9 items-center justify-center rounded-full border-2 border-white bg-[#1E40AF] text-white shadow-md">
               <Camera className="h-4 w-4" />
             </span>
@@ -1888,14 +2115,16 @@ export default function ProfilePage({
         <div className="flex items-center justify-between">
 
           {/* Avatar */}
-          <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full border-2 border-[#E8B84B] bg-[#FFFBEB] flex items-center justify-center overflow-hidden shadow-md shrink-0 select-none">
-            {avatarUrl ? (
-              <img src={avatarUrl} alt={t('Profil rasmi')} className="h-full w-full object-cover" />
-            ) : (
-              <span className="text-xl sm:text-2xl font-black text-[#D97706] tracking-wider uppercase">
-                {profileForm.firstName ? profileForm.firstName[0] : 'T'}
-              </span>
-            )}
+          <div className={`relative w-16 h-16 sm:w-20 sm:h-20 rounded-full flex items-center justify-center shadow-md shrink-0 select-none ${isPremiumActive ? '' : 'border-2 border-[#E8B84B] bg-[#FFFBEB]'}`}>
+            <PremiumAvatar
+              src={avatarUrl}
+              alt={t('Profil rasmi')}
+              fallback={profileForm.firstName ? profileForm.firstName[0] : 'T'}
+              premium={isPremiumActive}
+              size={80}
+              className="h-full w-full"
+              fallbackClassName="text-xl sm:text-2xl font-black text-[#D97706] tracking-wider uppercase"
+            />
           </div>
 
           {/* O'ng tarafdagi tugmalar */}

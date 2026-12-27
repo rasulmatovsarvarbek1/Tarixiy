@@ -11,6 +11,7 @@ import { supabase } from '../lib/supabase';
 import { useLanguage } from '../lib/language';
 import { resolveProfileBackground } from '../data/profileBackgrounds';
 import { giftsById } from '../data/giftsData';
+import PremiumAvatar from '../components/PremiumAvatar';
 import '../styles/giftAnimations.css';
 
 function parseProfileResponse(data) {
@@ -35,6 +36,7 @@ function parseProfileResponse(data) {
     ism: typeof payload.ism === 'string' ? payload.ism.trim() : '',
     tahallus: typeof payload.tahallus === 'string' ? payload.tahallus.trim() : '',
     avatar_url: typeof payload.avatar_url === 'string' ? payload.avatar_url.trim() : '',
+    premium: payload.premium === true,
     tanlangan_fon: payload.tanlangan_fon == null ? null : String(payload.tanlangan_fon),
     sinf: payload.sinf ?? null,
     yonalish: typeof payload.yonalish === 'string' ? payload.yonalish.trim() : '',
@@ -84,7 +86,6 @@ function PublicProfileSkeleton({ onBack, t }) {
 export default function PublicProfilePage({ raqam, onBack }) {
   const { t } = useLanguage();
   const [retryToken, setRetryToken] = useState(0);
-  const [avatarFailed, setAvatarFailed] = useState(false);
   const [state, setState] = useState({
     status: 'loading', // 'loading' | 'ready' | 'not_found' | 'error'
     profile: null,
@@ -108,7 +109,6 @@ export default function PublicProfilePage({ raqam, onBack }) {
         if (error) throw error;
         const parsed = parseProfileResponse(data);
         if (!active) return;
-        setAvatarFailed(false);
         setState(
           parsed
             ? { status: 'ready', profile: parsed, error: '' }
@@ -254,20 +254,15 @@ export default function PublicProfilePage({ raqam, onBack }) {
 
               {/* ─── AVATAR, ISM, @TAHALLUS, ID, YO‘NALISH ─── */}
               <div className="px-4 sm:px-5 pt-2 sm:pt-3 mb-6">
-                <div className="h-16 w-16 sm:h-20 sm:w-20 rounded-full border-2 border-[#E8B84B] bg-[#FFFBEB] flex items-center justify-center overflow-hidden shadow-md shrink-0 select-none">
-                  {profile.avatar_url && !avatarFailed ? (
-                    <img
-                      src={profile.avatar_url}
-                      alt={profile.ism || t('Profil rasmi')}
-                      onError={() => setAvatarFailed(true)}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <span className="text-xl sm:text-2xl font-black text-[#D97706] tracking-wider uppercase">
-                      {initial}
-                    </span>
-                  )}
-                </div>
+                <PremiumAvatar
+                  src={profile.avatar_url}
+                  alt={profile.ism || t('Profil rasmi')}
+                  fallback={initial}
+                  premium={profile.premium}
+                  size={80}
+                  className={`h-16 w-16 sm:h-20 sm:w-20 bg-[#FFFBEB] shadow-md ${profile.premium ? '' : 'border-2 border-[#E8B84B]'}`}
+                  fallbackClassName="text-xl sm:text-2xl font-black text-[#D97706] tracking-wider uppercase"
+                />
 
                 <div className="mt-3 sm:mt-4">
                   <h2 className={`text-xl sm:text-2xl font-black tracking-tight break-words ${isLightText ? 'text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.6)]' : 'text-[#0F172A]'}`}>

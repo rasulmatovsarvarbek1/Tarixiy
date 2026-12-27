@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useRef, useEffect, useSyncExternalStore } from 'react';
+import React, { useState, useRef, useEffect, useSyncExternalStore } from 'react';
 import {
   Zap,
   Users,
@@ -10,17 +10,10 @@ import {
   Check,
   X,
   Gift,
-  CheckCircle2,
-  Calendar as CalendarIcon,
-  Flame,
-  Lock,
-  Target,
   CalendarDays,
   Trophy,
   CircleHelp,
   Send,
-  Image,
-  Smile,
   Bell,
   Mail,
   Crown,
@@ -30,19 +23,19 @@ import {
   Link as LinkIcon
 } from 'lucide-react';
 import { Search, Trash2 } from 'lucide-react';
-import { dashboardData } from '../data/dashboardData';
 import ShopPage from './ShopPage';
 import BilimdonlarPage from './BilimdonlarPage';
 import RankingPage from './RankingPage';
 import { useLanguage } from '../lib/language';
 import {
-  getCachedHighlights,
   getHighlightsSnapshot,
   mergeHighlightItems,
   removeHighlight,
   subscribeToHighlights,
 } from '../lib/highlights';
 import { getCachedLevels } from '../lib/lessons';
+import { supabase } from '../lib/supabase';
+import { loadRanking, setRankingAccount } from '../lib/rankingStore';
 
 
 const FOUR_BUTTONS = [
@@ -83,15 +76,6 @@ const FOUR_BUTTONS = [
     path: '/ranking',
   },
 ];
-
-function getInitials(name = '') {
-  return name
-    .trim()
-    .split(' ')
-    .slice(0, 2)
-    .map((w) => w[0]?.toUpperCase() ?? '')
-    .join('');
-}
 
 function GoldCoin({ size = 18, className = '' }) {
   return (
@@ -134,12 +118,22 @@ export default function HomePage({
   const promoTapRef = useRef(null);
   const [isTransitionEnabled, setIsTransitionEnabled] = useState(true);
 
+  useEffect(() => {
+    if (!supabase) return undefined;
+    let active = true;
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!active || error || !data.session?.user?.id) return;
+      setRankingAccount(data.session.user.id);
+      void loadRanking();
+    }).catch((error) => console.error('Reytingni oldindan yuklab bo‘lmadi:', error));
+    return () => { active = false; };
+  }, []);
+
   const [refStep, setRefStep] = useState(0);
   const [showFriendsList, setShowFriendsList] = useState(false);
   const [isShareSheetOpen, setIsShareSheetOpen] = useState(false);
   const [savedSearch, setSavedSearch] = useState('');
   const [savedGradeFilter, setSavedGradeFilter] = useState('all');
-  const [savedListTrigger, setSavedListTrigger] = useState(0);
   const highlightSnapshot = useSyncExternalStore(
     subscribeToHighlights,
     getHighlightsSnapshot,
@@ -173,15 +167,95 @@ export default function HomePage({
   };
 
   const [chatMessage, setChatMessage] = useState('');
-  const [chatMessages, setChatMessages] = useState([
-    { id: 1, from: 'support', text: 'Assalomu Alaykum! Tarixiy ilovaga xush kelibsiz', time: '10:00' },
-    { id: 2, from: 'support', text: 'Savollaringiz bo\'lsa, bemalol yozing. Sizga yordam berishdan xursandmiz!', time: '10:01' },
-  ]);
+  const [chatError, setChatError] = useState('');
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const sendingMessageRef = useRef(false);
+  const [chatMessages, setChatMessages] = useState([]);
+  const chatRequestRef = useRef(null);
   const chatEndRef = useRef(null);
 
-  const fullName = useMemo(() => {
-    return userData?.fullName?.trim() || dashboardData.userName;
-  }, [userData]);
+  const mergeChatRows = (incoming) => {
+    setChatMessages((current) => {
+      const byId = new Map(current.filter((row) => !row.pending).map((row) => [String(row.id), row]));
+      const pending = current.filter((row) => row.pending);
+      for (const row of incoming) {
+        byId.set(String(row.id), row);
+        if (row.kimdan === 'user') {
+          const pendingIndex = pending.findIndex((item) => item.matn === row.matn);
+          if (pendingIndex >= 0) pending.splice(pendingIndex, 1);
+        }
+      }
+      return [...byId.values(), ...pending].sort((a, b) => {
+        if (a.pending) return 1;
+        if (b.pending) return -1;
+        return Number(a.id) - Number(b.id);
+      });
+    });
+  };
+
+  const refreshChatMessages = async () => {
+    if (!supabase) return;
+    if (chatRequestRef.current) return chatRequestRef.current;
+    const request = (async () => {
+      const { data, error } = await supabase.from('xabarlar')
+        .select('id,kimdan,matn,oqildi,yaratilgan').order('id');
+      if (error) throw error;
+      mergeChatRows(data || []);
+    })();
+    chatRequestRef.current = request;
+    try { await request; } catch (error) { console.error('Chat xabarlarini yuklab bo\'lmadi:', error); }
+    finally { chatRequestRef.current = null; }
+  };
+
+  const markChatRead = async (chat) => {
+    if (!supabase) return;
+    const { error } = await supabase.rpc('xabarlarni_oqildi', { p_chat: chat });
+    if (error) console.error('Xabarlarni o\'qildi deb belgilab bo\'lmadi:', error);
+  };
+
+  const openChat = async (chat) => {
+    setActiveSubPage(chat === 'support' ? 'support-chat' : 'tarixiy-chat');
+    await markChatRead(chat);
+    await refreshChatMessages();
+  };
+
+  useEffect(() => {
+    void refreshChatMessages();
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshChatMessages();
+    }, 15000);
+    const onVisible = () => { if (document.visibilityState === 'visible') void refreshChatMessages(); };
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('tarixiy:receipt-sent', onVisible);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('tarixiy:receipt-sent', onVisible);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!supabase || (activeSubPage !== 'support-chat' && activeSubPage !== 'tarixiy-chat')) return undefined;
+    const channel = supabase.channel(`xabarlar-${activeSubPage}-${Date.now()}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'xabarlar' }, ({ new: row }) => {
+        if (!row?.id) return;
+        mergeChatRows([row]);
+        const openKind = activeSubPage === 'support-chat' ? ['support', 'user'] : ['tarixiy'];
+        if (openKind.includes(row.kimdan)) {
+          void markChatRead(activeSubPage === 'support-chat' ? 'support' : 'tarixiy').then(refreshChatMessages);
+        }
+      })
+      .subscribe();
+    return () => { void supabase.removeChannel(channel); };
+  }, [activeSubPage]);
+
+  const supportMessages = chatMessages.filter((row) => row.kimdan === 'support' || row.kimdan === 'user');
+  const tarixiyMessages = chatMessages.filter((row) => row.kimdan === 'tarixiy');
+  const supportUnread = chatMessages.filter((row) => row.kimdan === 'support' && row.oqildi === false).length;
+  const tarixiyUnread = chatMessages.filter((row) => row.kimdan === 'tarixiy' && row.oqildi === false).length;
+  const unreadCount = supportUnread + tarixiyUnread;
 
   const referralCode = 'TARIXIY-' + (userData?.fullName ? '77102' : '52513');
 
@@ -206,20 +280,28 @@ export default function HomePage({
     }
   };
 
-  const handleSendMessage = () => {
-    if (!chatMessage.trim()) return;
-    const now = new Date();
-    const time = now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0');
-    setChatMessages(prev => [...prev, { id: Date.now(), from: 'user', text: chatMessage.trim(), time }]);
+  const handleSendMessage = async () => {
+    const matn = chatMessage.trim();
+    if (!matn || !supabase || sendingMessageRef.current) return;
+    sendingMessageRef.current = true;
+    setSendingMessage(true);
+    setChatError('');
     setChatMessage('');
-    setTimeout(() => {
-      setChatMessages(prev => [...prev, {
-        id: Date.now() + 1,
-        from: 'support',
-        text: 'Xabaringiz qabul qilindi! Tez orada javob beramiz.',
-        time
-      }]);
-    }, 1200);
+    const pendingId = `pending-${Date.now()}-${Math.random()}`;
+    setChatMessages((current) => [...current, {
+      id: pendingId, kimdan: 'user', matn, oqildi: true, yaratilgan: new Date().toISOString(), pending: true,
+    }]);
+    try {
+      const { error } = await supabase.functions.invoke('xabar', { body: { matn } });
+      if (error) throw error;
+      await refreshChatMessages();
+    } catch {
+      setChatMessages((current) => current.filter((row) => row.id !== pendingId));
+      setChatError('Yuborilmadi, qayta urinish');
+    } finally {
+      sendingMessageRef.current = false;
+      setSendingMessage(false);
+    }
   };
 
   useEffect(() => {
@@ -248,33 +330,28 @@ export default function HomePage({
 
         {/* Chat list */}
         <div className="flex-1 px-0">
-          {/* Support Service item */}
-          <button
-            type="button"
-            onClick={() => setActiveSubPage('support-chat')}
-            className="w-full flex items-center gap-3 px-4 py-3.5 bg-white hover:bg-[#F8FAFC] active:bg-[#F1F5F9] transition cursor-pointer border-b border-[#E2E8F0]"
-          >
-            {/* Avatar */}
-            <div className="w-12 h-12 rounded-full bg-gradient-to-br from-[#3B82F6] to-[#1E40AF] flex items-center justify-center text-white font-black text-lg shrink-0 shadow-md">
-              S
-            </div>
-            {/* Info */}
-            <div className="flex-1 min-w-0 text-left">
-              <div className="flex items-center justify-between mb-0.5">
-                <p className="text-[#0F172A] font-semibold text-[15px] truncate">{t('Support Service')}</p>
-                <p className="text-[#94A3B8] text-xs shrink-0 ml-2">10:00</p>
-              </div>
-              <div className="flex items-center justify-between">
-                <p className="text-[#64748B] text-sm truncate">
-                  {t('Assalomu Alaykum! Tarixiy ilovaga xush...')}
-                </p>
-                {/* Unread badge */}
-                <span className="ml-2 w-5 h-5 rounded-full bg-[#1E40AF] flex items-center justify-center text-white text-[10px] font-bold shrink-0">
-                  1
-                </span>
-              </div>
-            </div>
-          </button>
+          {[
+            { id: 'support', title: 'Support Service', messages: supportMessages, unread: supportUnread, initial: 'S' },
+            { id: 'tarixiy', title: 'Tarixiy', messages: tarixiyMessages, unread: tarixiyUnread, initial: 'T' },
+          ].map((chat) => {
+            const lastMessage = chat.messages.at(-1);
+            return (
+              <button key={chat.id} type="button" onClick={() => void openChat(chat.id)}
+                className="w-full flex items-center gap-3 px-4 py-3.5 bg-white hover:bg-[#F8FAFC] active:bg-[#F1F5F9] transition cursor-pointer border-b border-[#E2E8F0]">
+                <div className="w-12 h-12 rounded-full bg-gradient-to-br from-[#3B82F6] to-[#1E40AF] flex items-center justify-center text-white font-black text-lg shrink-0 shadow-md">{chat.initial}</div>
+                <div className="flex-1 min-w-0 text-left">
+                  <div className="flex items-center justify-between mb-0.5">
+                    <p className="text-[#0F172A] font-semibold text-[15px] truncate">{chat.title}</p>
+                    <p className="text-[#94A3B8] text-xs shrink-0 ml-2">{lastMessage?.yaratilgan ? new Date(lastMessage.yaratilgan).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</p>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <p className="text-[#64748B] text-sm truncate">{lastMessage?.matn || ''}</p>
+                    {chat.unread > 0 && <span className="ml-2 min-w-5 h-5 px-1 rounded-full bg-[#1E40AF] flex items-center justify-center text-white text-[10px] font-bold shrink-0">{chat.unread}</span>}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
     );
@@ -283,7 +360,9 @@ export default function HomePage({
   /* ═══════════════════════════════════════════════════════════════
      SUB-PAGE: SUPPORT CHAT
   ═══════════════════════════════════════════════════════════════ */
-  if (activeSubPage === 'support-chat') {
+  if (activeSubPage === 'support-chat' || activeSubPage === 'tarixiy-chat') {
+    const isSupportChat = activeSubPage === 'support-chat';
+    const visibleMessages = isSupportChat ? supportMessages : tarixiyMessages;
     return (
       <div className="w-full max-w-md mx-auto min-h-screen bg-[#F0F2F5] text-[#1E293B] flex flex-col page-transition" style={{ height: '100dvh' }}>
         {/* Header */}
@@ -299,41 +378,39 @@ export default function HomePage({
             S
           </div>
           <div className="flex-1 min-w-0">
-            <p className="font-bold text-[#0F172A] text-sm leading-tight">{t('Support Service')}</p>
+            <p className="font-bold text-[#0F172A] text-sm leading-tight">{isSupportChat ? t('Support Service') : 'Tarixiy'}</p>
             <p className="text-[11px] text-[#22C55E] font-medium">● {t('Online')}</p>
           </div>
         </div>
 
         {/* Messages */}
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3" style={{ paddingBottom: '80px' }}>
-          {chatMessages.map((msg) => (
-            <div key={msg.id} className={`flex ${msg.from === 'user' ? 'justify-end' : 'justify-start'} items-end gap-2`}>
-              {msg.from === 'support' && (
+          {visibleMessages.map((msg) => (
+            <div key={msg.id} className={`flex ${msg.kimdan === 'user' ? 'justify-end' : 'justify-start'} items-end gap-2`}>
+              {msg.kimdan !== 'user' && (
                 <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#3B82F6] to-[#1E40AF] flex items-center justify-center text-white font-black text-xs shrink-0 shadow">
                   S
                 </div>
               )}
-              <div className={`max-w-[75%] px-4 py-2.5 rounded-2xl shadow-sm ${msg.from === 'user'
+              <div className={`max-w-[75%] px-4 py-2.5 rounded-2xl shadow-sm ${msg.kimdan === 'user'
                   ? 'bg-[#1E40AF] text-white rounded-br-sm'
                   : 'bg-white text-[#0F172A] rounded-bl-sm border border-[#E2E8F0]'
                 }`}>
-                <p className="text-sm leading-relaxed">{msg.from === 'support' ? t(msg.text) : msg.text}</p>
-                <p className={`text-[10px] mt-1 text-right ${msg.from === 'user' ? 'text-white/60' : 'text-[#94A3B8]'
-                  }`}>{msg.time}</p>
+                <p className="text-sm leading-relaxed">{msg.matn}</p>
+                <p className={`text-[10px] mt-1 text-right ${msg.kimdan === 'user' ? 'text-white/60' : 'text-[#94A3B8]'}`}>
+                  {msg.pending ? '◷' : (msg.yaratilgan ? new Date(msg.yaratilgan).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')}
+                </p>
               </div>
             </div>
           ))}
           <div ref={chatEndRef} />
         </div>
 
+        {isSupportChat && <>
         {/* Input bar */}
         <div className="fixed bottom-0 left-0 right-0 flex justify-center pointer-events-none" style={{ zIndex: 50 }}>
           <div className="w-full max-w-[430px] pointer-events-auto">
             <div className="bg-white border-t border-[#E2E8F0] px-3 py-3 flex items-center gap-2 shadow-lg">
-              {/* Sticker */}
-              <button type="button" className="w-9 h-9 rounded-full flex items-center justify-center text-[#64748B] hover:text-[#3B82F6] hover:bg-[#EFF6FF] transition shrink-0 cursor-pointer">
-                <Smile className="w-5 h-5" />
-              </button>
               {/* Input */}
               <input
                 type="text"
@@ -343,21 +420,20 @@ export default function HomePage({
                 placeholder={t('Xabar yozing...')}
                 className="flex-1 bg-[#F1F5F9] rounded-full px-4 py-2.5 text-sm text-[#0F172A] placeholder-[#94A3B8] outline-none border border-transparent focus:border-[#3B82F6] transition"
               />
-              {/* Image */}
-              <button type="button" className="w-9 h-9 rounded-full flex items-center justify-center text-[#64748B] hover:text-[#3B82F6] hover:bg-[#EFF6FF] transition shrink-0 cursor-pointer">
-                <Image className="w-5 h-5" />
-              </button>
               {/* Send */}
               <button
                 type="button"
                 onClick={handleSendMessage}
+                disabled={sendingMessage}
                 className="w-10 h-10 rounded-full bg-[#1E40AF] flex items-center justify-center text-white active:scale-90 transition shrink-0 cursor-pointer shadow-md"
               >
                 <Send className="w-4 h-4" />
               </button>
             </div>
+            {chatError && <p role="alert" className="bg-white px-4 pb-2 text-xs text-red-600">{chatError}</p>}
           </div>
         </div>
+        </>}
       </div>
     );
   }
@@ -873,9 +949,7 @@ export default function HomePage({
                   <button
                     type="button"
                     onClick={() => {
-                      void removeHighlight(item.id)
-                        .then(() => setSavedListTrigger((value) => value + 1))
-                        .catch((error) => window.alert(error.message));
+                      void removeHighlight(item.id).catch((error) => window.alert(error.message));
                     }}
                     aria-label="O'chirish"
                     className="w-9 h-9 rounded-xl bg-[#FEF2F2] text-[#DC2626] flex items-center justify-center"
@@ -899,7 +973,7 @@ export default function HomePage({
   }
 
   if (activeSubPage === '/ranking') {
-    return <RankingPage onBack={() => setActiveSubPage(null)} />;
+    return <RankingPage onBack={() => setActiveSubPage(null)} userData={userData} />;
   }
 
   if (activeSubPage === '/quiz' || activeSubPage === '/calendar') {
@@ -968,14 +1042,14 @@ export default function HomePage({
               type="button"
               aria-label={t('Xabarlar')}
               onClick={() => {
+                void refreshChatMessages();
                 setActiveSubPage('suhbatlar');
                 window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
               }}
               className="relative w-10 h-10 flex items-center justify-center rounded-2xl bg-[#F8FAFC] hover:bg-[#EFF6FF] active:scale-90 transition cursor-pointer text-[#475569] border border-[#E2E8F0] shadow-sm"
             >
               <Mail className="w-5 h-5" />
-              {/* Yangi xabar belgisi */}
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-[#EF4444] rounded-full border-2 border-white" />
+              {unreadCount > 0 && <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-[#EF4444] border-2 border-white text-white text-[10px] font-bold flex items-center justify-center">{unreadCount}</span>}
             </button>
             {/* Referral / Bell button */}
             <button
@@ -1066,7 +1140,7 @@ export default function HomePage({
                 const start = promoTapRef.current;
                 promoTapRef.current = null;
                 if (start?.moved) return;
-                onNavigatePremium?.({ planId: '1oy', promoCode: 'TARIX29' });
+                onNavigatePremium?.({ planId: '1oy', promoCode: 'TARIXIY29' });
               }}
               className="w-full shrink-0 px-4 sm:px-5 py-3.5 sm:py-4 flex items-center text-left relative overflow-hidden h-[104px] sm:h-[112px] cursor-pointer border-0"
               style={{ background: 'linear-gradient(135deg, #B45309 0%, #D97706 50%, #EA580C 100%)' }}
@@ -1082,7 +1156,7 @@ export default function HomePage({
                 <div className="flex items-center gap-1.5 mt-1">
                   <span className="text-[11px] text-white/85">{t('Kod:')}</span>
                   <span className="px-2 py-0.5 bg-black/25 border border-white/20 rounded font-mono font-bold text-[10.5px] text-yellow-300">
-                    TARIX29
+                    TARIXIY29
                   </span>
                 </div>
               </div>

@@ -207,6 +207,13 @@ export function updateHolatTanga(nextTanga) {
   publish({ holat: { ...snapshot.holat, tanga: numeric } });
 }
 
+export function updateHolatSnapshot(holat) {
+  const normalized = normalizeRpcData(holat);
+  if (!normalized || typeof normalized !== 'object') return false;
+  handleHolat(normalized);
+  return true;
+}
+
 export async function qoshFaollik(soniya) {
   if (!Number.isInteger(soniya) || soniya < 1 || soniya > 60) {
     throw new RangeError('Faollik soniyasi 1 dan 60 gacha butun son bo‘lishi kerak.');

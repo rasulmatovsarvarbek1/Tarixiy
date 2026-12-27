@@ -39,6 +39,7 @@ import {
 import { loadProfileBackgroundState, saveProfileBackground } from './lib/profileBackgrounds';
 import { normalizeProfileBackgroundId } from './data/profileBackgrounds';
 import { loadGiftsState } from './lib/gifts';
+import { clearRankingCache, setRankingAccount } from './lib/rankingStore';
 
 const PENDING_SELECTION_KEY = 'tarixiy:pending-selection';
 const ONBOARDING_SEEN_KEY = 'onboarding_seen';
@@ -104,6 +105,7 @@ function userDataFromProfile(profile, user = null) {
     yonalish: profile?.yonalish || '',
     track: profile?.yonalish === 'dtm' ? 'national_certificate' : 'full_history',
     avatarUrl: profile?.avatar_url || '',
+    premiumUntil: profile?.premium_gacha || null,
     username,
     profileId: profile?.raqam == null ? '' : String(profile.raqam),
     selectedBackgroundId: profile?.tanlangan_fon ?? null,
@@ -122,7 +124,7 @@ async function loadUserProfile(user) {
   return trackLoadStep('profiles', async () => {
     const { data: profile, error } = await supabase
       .from('profillar')
-      .select('raqam, tahallus, ism, sinf, yonalish, avatar_url, tanlangan_fon')
+      .select('raqam, tahallus, ism, sinf, yonalish, avatar_url, tanlangan_fon, premium_gacha')
       .eq('user_id', user.id)
       .maybeSingle();
     if (error) throw error;
@@ -287,6 +289,8 @@ function AppEntry({ onReady, splashComplete }) {
     ensureHighlightAuthListener();
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       setLoadDiagnosticSession(session);
+      if (session?.user?.id) setRankingAccount(session.user.id);
+      else if (event === 'SIGNED_OUT' || event === 'USER_DELETED') clearRankingCache();
       if (event === 'SIGNED_OUT' || ((event === 'TOKEN_REFRESHED' || event === 'USER_DELETED') && !session)) {
         profileRequestIdRef.current += 1;
         clearStudentCaches();
@@ -609,6 +613,7 @@ function AppEntry({ onReady, splashComplete }) {
     try {
       const { error } = await supabase.auth.signOut({ scope: 'local' });
       if (error) throw error;
+      clearRankingCache();
       clearStudentCaches();
       navigateToEntry();
       setUserData(null);
@@ -1131,6 +1136,16 @@ function MainApp({
     }
   };
 
+  const navigateHomeReplace = () => {
+    window.history.replaceState(null, '', '/home');
+    activityPathRef.current = null;
+    setActivityPath(null);
+    setQuizPath(false);
+    setActiveTab('home');
+    setHomeSubPage(null);
+    setProfileSubPage('main');
+  };
+
   const navigateActivity = (path) => {
     setQuizPath(false);
     const nextPath = isFaollikPath(path) ? path : null;
@@ -1262,6 +1277,7 @@ function MainApp({
                 currentPage={profileSubPage}
                 setCurrentPage={setProfileSubPage}
                 premiumLaunch={premiumLaunch}
+                onNavigateHome={navigateHomeReplace}
                 appTheme={appTheme}
                 onAppThemeChange={setAppTheme}
                 onLogout={onLogout}

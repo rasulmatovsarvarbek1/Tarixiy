@@ -2,6 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, RotateCcw, Swords, Timer } from 'lucide-react';
 import { useLanguage } from '../lib/language';
+import LuckyDrum from '../components/LuckyDrum';
+import { supabase } from '../lib/supabase';
+import { refreshHolat, updateHolatSnapshot } from '../lib/faollik';
+import { useAccountStats } from '../lib/useAccountStats';
+import { resolveProfileBackground } from '../data/profileBackgrounds';
 
 const GAME_QUESTIONS = [
   {
@@ -837,15 +842,22 @@ export default function ResourcesPage({ onGamesOpenChange }) {
   const [showGames, setShowGames] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [gameSession, setGameSession] = useState(0);
+  const [showDrum, setShowDrum] = useState(false);
 
   useEffect(() => {
     preloadGameImages();
   }, []);
 
   useEffect(() => {
-    onGamesOpenChange?.(showGames || isPlaying);
-  }, [showGames, isPlaying, onGamesOpenChange]);
+    onGamesOpenChange?.(showGames || isPlaying || showDrum);
+  }, [showGames, isPlaying, showDrum, onGamesOpenChange]);
   const resourceButtons = [
+    {
+      id: 'drum',
+      title: 'Omad barabani',
+      gradient: 'linear-gradient(135deg, #F5B301 0%, #F97316 100%)',
+      glow: 'rgba(245, 179, 1, 0.25)',
+    },
     {
       id: 'games',
       title: "O'yinlar",
@@ -883,6 +895,8 @@ export default function ResourcesPage({ onGamesOpenChange }) {
     );
   }
 
+  if (showDrum) return <LuckyDrum onBack={() => setShowDrum(false)} />;
+
   return (
     <div className="w-full max-w-md mx-auto min-h-screen bg-white text-[#1E293B] px-5 pt-8 pb-28">
       {showGames ? (
@@ -909,7 +923,7 @@ export default function ResourcesPage({ onGamesOpenChange }) {
             <button
               key={btn.id}
               type="button"
-              onClick={btn.id === 'games' ? () => setShowGames(true) : undefined}
+              onClick={btn.id === 'games' ? () => setShowGames(true) : btn.id === 'drum' ? () => setShowDrum(true) : undefined}
               className="w-full cursor-pointer rounded-2xl px-6 py-5 text-center text-lg font-bold text-white shadow-lg transition-transform duration-150 active:scale-[0.98] select-none"
               style={{
                 background: btn.gradient,
