@@ -844,17 +844,30 @@ function BookReaderInner({ level, lessons, onClose, onFinish, ...props }) {
 
   // ─── Darslar ro'yxatini aniqlash (umumiy shablon) ───
   const darslar = useMemo(() => {
-    if (level && Array.isArray(level.darslar)) return level.darslar;
-    if (Array.isArray(lessons)) return lessons;
-    if (props.lesson) {
-      return [{
+    let list = [];
+    if (level && Array.isArray(level.darslar)) list = level.darslar;
+    else if (Array.isArray(lessons)) list = lessons;
+    else if (props.lesson) {
+      list = [{
         id: props.lesson.id || '1',
         fan: props.lesson.type || props.lesson.fan || 'jahon',
         sarlavha: props.lesson.title || props.lesson.sarlavha || 'Dars',
         bloklar: [{ tur: 'matn', qiymat: props.content || '' }],
       }];
     }
-    return [];
+    // JSON'dagi "mazmun" ni ham "qiymat" kabi o'qish
+    return list.map((lesson) => (
+      Array.isArray(lesson.bloklar)
+        ? {
+          ...lesson,
+          bloklar: lesson.bloklar.map((block) => (
+            block?.tur === 'matn'
+              ? { ...block, qiymat: block.qiymat || block.mazmun || '' }
+              : block
+          )),
+        }
+        : lesson
+    ));
   }, [level, lessons, props.lesson, props.content]);
 
   const levelId = level?.id || 1;

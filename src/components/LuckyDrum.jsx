@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Gift, Coins, Zap, Snowflake, RefreshCw, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { refreshHolat, updateHolatSnapshot } from '../lib/faollik';
 import { resolveProfileBackground } from '../data/profileBackgrounds';
@@ -100,6 +100,30 @@ export default function LuckyDrum({ onBack }) {
   const [error, setError] = useState('');
   const [reward, setReward] = useState(null);
   const [showOdds, setShowOdds] = useState(false);
+  const [history, setHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState(false);
+
+  const refreshHistory = async () => {
+    setHistoryLoading(true);
+    setHistoryError(false);
+    try {
+      if (!supabase) throw new Error('Supabase ulanishi sozlanmagan.');
+      const { data, error: rpcError } = await supabase.rpc('baraban_tarix_olish');
+      if (rpcError) throw rpcError;
+      const rows = Array.isArray(data) ? data : (data ? [data] : []);
+      setHistory(rows.slice().sort((a, b) => new Date(b.sana).getTime() - new Date(a.sana).getTime()));
+    } catch (loadError) {
+      console.error('Baraban tarixini yuklab bo‘lmadi:', loadError);
+      setHistoryError(true);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (showOdds) void refreshHistory();
+  }, [showOdds]);
 
   const refreshStatus = async () => {
     if (!supabase) throw new Error('Supabase ulanishi sozlanmagan.');
@@ -159,6 +183,7 @@ export default function LuckyDrum({ onBack }) {
     if (!updateHolatSnapshot(result.holat)) {
       void refreshHolat().catch((refreshError) => console.error('Hisob holatini yangilab bo‘lmadi:', refreshError));
     }
+    if (showOdds) void refreshHistory();
     setReward(result);
     void refreshStatus().catch((statusError) => setError(statusError?.message || 'Baraban holatini yangilab bo‘lmadi.'));
   };
@@ -179,15 +204,32 @@ export default function LuckyDrum({ onBack }) {
         {requestingSpin && <span className="h-5 w-5 animate-spin rounded-full border-2 border-white/40 border-t-white" />}
         Aylantirish
       </button>
-      <button type="button" onClick={() => setShowOdds(true)} className="mt-4 w-full py-2 text-sm font-semibold text-slate-600 underline decoration-slate-300 underline-offset-4">Ehtimollar</button>
+      <button type="button" onClick={() => setShowOdds(true)} className="mt-4 w-full py-2 text-sm font-semibold text-slate-600 underline decoration-slate-300 underline-offset-4">Yutuqlar tarixi</button>
 
-      {showOdds && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-5" onClick={() => setShowOdds(false)}>
-        <section role="dialog" aria-modal="true" aria-label="Ehtimollar" onClick={(event) => event.stopPropagation()} className="w-full max-w-sm rounded-3xl bg-white p-5">
-          <div className="mb-4 flex items-center justify-between"><h2 className="text-lg font-extrabold">Ehtimollar</h2><button type="button" onClick={() => setShowOdds(false)} aria-label="Yopish" className="rounded-full px-3 py-1 text-xl text-slate-500">×</button></div>
-          <ul className="space-y-3 text-sm font-semibold text-slate-700">{[['10 tanga', '35%'], ['20 XP', '25%'], ['20 tanga', '20%'], ['50 XP', '10%'], ['1 muz', '7%'], ['Super sovg‘a', '3%']].map(([prize, chance]) => <li key={prize} className="flex justify-between"><span>{prize}</span><span className="tabular-nums">{chance}</span></li>)}</ul>
+      {showOdds && typeof document !== 'undefined' && createPortal(<div className="fixed inset-0 z-[90] flex items-end justify-center bg-black/45" onClick={() => setShowOdds(false)}>
+        <section role="dialog" aria-modal="true" aria-label="Yutuqlar tarixi" onClick={(event) => event.stopPropagation()} className="w-full max-w-md max-h-[85vh] overflow-hidden rounded-t-[28px] bg-white shadow-2xl">
+          <div className="flex justify-center pt-3"><span className="h-1 w-10 rounded-full bg-slate-300" /></div>
+          <header className="flex items-center justify-between px-5 pb-3 pt-4"><h2 className="text-lg font-extrabold">Yutuqlar tarixi</h2><button type="button" onClick={() => setShowOdds(false)} aria-label="Yopish" className="rounded-full bg-slate-100 p-2 text-slate-500"><X size={18} /></button></header>
+          <div className="max-h-[calc(85vh-132px)] overflow-y-auto px-5 pb-3">
+            {historyLoading ? <div className="space-y-3" aria-label="Yuklanmoqda">{Array.from({ length: 4 }, (_, i) => <div key={i} className="flex items-center gap-3 rounded-2xl bg-slate-50 p-3"><span className="h-11 w-11 animate-pulse rounded-xl bg-slate-200" /><span className="flex-1"><i className="mb-2 block h-3 w-28 animate-pulse rounded bg-slate-200" /><i className="block h-2.5 w-20 animate-pulse rounded bg-slate-100" /></span></div>)}</div>
+              : historyError ? <div className="py-8 text-center"><p className="mb-3 text-sm text-slate-500">Tarixni yuklab bo‘lmadi.</p><button type="button" onClick={refreshHistory} className="inline-flex items-center gap-2 rounded-xl bg-indigo-50 px-4 py-2 text-sm font-bold text-indigo-700"><RefreshCw size={15} />Qayta urinish</button></div>
+                : history.length === 0 ? <p className="py-10 text-center text-sm font-medium text-slate-500">Hali yutuq yo‘q. Barabanni aylantiring!</p>
+                  : <ul className="space-y-2">{history.map((row, index) => {
+                    const prize = String(row.sovrin || '').toLocaleLowerCase();
+                    const amount = Number(row.miqdor);
+                    const isBanner = prize.includes('banner') || row.fon_id != null;
+                    const isSuper = isBanner || amount === 100;
+                    const backgroundItem = isBanner ? resolveProfileBackground(row.fon_id) : null;
+                    const name = isSuper ? (isBanner ? 'Super sovg‘a' : '+100 tanga') : prize.includes('muz') || prize.includes('ice') ? '1 ta muz' : prize.includes('xp') ? `+${amount} XP` : `+${amount} tanga`;
+                    const icon = backgroundItem ? <img src={backgroundItem.src} alt="" className="h-full w-full object-cover" /> : isSuper ? <Gift size={21} /> : prize.includes('muz') || prize.includes('ice') ? <Snowflake size={21} /> : prize.includes('xp') ? <Zap size={21} /> : <Coins size={21} />;
+                    const date = new Date(row.sana);
+                    const dateLabel = Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat('uz-UZ', { timeZone: 'Asia/Tashkent', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date);
+                    return <li key={`${row.sana}-${index}`} className="flex items-center gap-3 rounded-2xl bg-slate-50 p-3"><span className={`flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl ${isSuper ? 'bg-amber-100 text-amber-600' : 'bg-indigo-50 text-indigo-600'}`}>{icon}</span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold text-slate-800">{name}</span><time className="mt-0.5 block text-xs text-slate-500">{dateLabel}</time></span></li>;
+                  })}</ul>}
+          </div>
+          <p className="border-t border-slate-100 px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-3 text-center text-[11px] leading-relaxed text-slate-400">Ehtimollar: 10 tanga 35%, 20 XP 25%, 20 tanga 20%, 50 XP 10%, 1 muz 7%, Super 3%</p>
         </section>
-      </div>}
-
+      </div>, document.body)}
       {reward && typeof document !== 'undefined' && createPortal(<div className="drum-reward-backdrop fixed inset-0 z-[100] flex items-center justify-center p-5" onClick={() => setReward(null)}>
         <section role="dialog" aria-modal="true" aria-label="Sovrin" onClick={(event) => event.stopPropagation()} className="drum-reward-card relative w-full max-w-sm overflow-hidden rounded-[28px] bg-white px-6 pb-6 pt-7 text-center shadow-2xl">
           <div className="drum-confetti" aria-hidden="true">{Array.from({ length: 24 }, (_, i) => <i key={i} style={{ '--i': i, '--left': `${50 + (i - 12) * 3}%`, '--x': `${(i - 12) * 9}px`, '--rot': `${i * 43}deg` }} />)}</div>

@@ -84,13 +84,15 @@ function validateLesson(lesson, levelId, index) {
   if (!['qoralama', 'elon_qilingan'].includes(holat)) {
     throw new Error(`${index + 1}-dars holati “qoralama” yoki “elon_qilingan” bo‘lishi kerak.`);
   }
+  const tartib = Number(lesson.tartib ?? lesson.order);
+  if (!Number.isInteger(tartib) || tartib < 1) {
+    throw new Error(`${index + 1}-darsda "tartib" yozilmagan yoki noto‘g‘ri.`);
+  }
 
   return {
     ...(isUuid(lesson.id ?? lesson.lesson_id) ? { [FIELD_MAP.lessons.id]: lesson.id ?? lesson.lesson_id } : {}),
     [FIELD_MAP.lessons.level_id]: levelId,
-    [FIELD_MAP.lessons.tartib]: Number.isInteger(Number(lesson.tartib ?? lesson.order))
-      ? Number(lesson.tartib ?? lesson.order)
-      : index + 1,
+    [FIELD_MAP.lessons.tartib]: tartib,
     [FIELD_MAP.lessons.fan]: fan,
     [FIELD_MAP.lessons.sarlavha]: title.trim(),
     [FIELD_MAP.lessons.muqova]: isObject(lesson.muqova ?? lesson.cover) ? (lesson.muqova ?? lesson.cover) : {},
@@ -174,66 +176,97 @@ export function parseAndValidateAdminJson(jsonText) {
 
 export async function importAdminJson(jsonText) {
   const parsed = parseAndValidateAdminJson(jsonText);
-  if (!parsed.levels.length) throw new Error('Yuklanadigan level topilmadi.');
-
   const client = requireSupabase();
-  let resultLevelId = null;
 
+  // Bazaga yozishdan oldin JSONni tekshirish
+  const preMap = new Map();
+  parsed.lessons.forEach((source, index) => {
+    validateLesson(source, null, index);
+    const sourceId = source.id ?? source.lesson_id;
+    if (sourceId) preMap.set(String(sourceId), String(sourceId));
+  });
+  parsed.savollar.forEach((question, index) => validateQuestion(question, preMap, index));
+
+  let levelId = null;
   for (let index = 0; index < parsed.levels.length; index += 1) {
     const level = parsed.levels[index];
-    const request = level.id
-      ? client.from(TABLE_MAP.levels).upsert(level, { onConflict: FIELD_MAP.levels.id }).select(FIELD_MAP.levels.id).maybeSingle()
-      : client.from(TABLE_MAP.levels).upsert(level, { onConflict: 'sinf,tartib' }).select(FIELD_MAP.levels.id).maybeSingle();
-    const { data, error } = await request;
+    const { data, error } = await client
+      .from(TABLE_MAP.levels)
+      .upsert(level, { onConflict: level.id ? 'id' : 'sinf,tartib' })
+      .select('id')
+      .maybeSingle();
     if (error) throw new Error(`Level bazaga saqlanmadi: ${error.message}`);
     if (!data) throw new Error('Level saqlanmadi: ruxsat yo‘q yoki yozuv qaytmadi.');
-    if (index === 0) resultLevelId = data.id;
+    if (index === 0) levelId = data.id;
   }
 
-  const savedLessons = [];
-  const lessonIdMap = new Map();
+  // Avval hamma darsni tekshiramiz, keyin yozamiz
+  const plan = [];
+  const usedOrders = new Set();
   for (let index = 0; index < parsed.lessons.length; index += 1) {
-    const sourceLesson = parsed.lessons[index];
-    let lesson = validateLesson(sourceLesson, resultLevelId, index);
-    if (!lesson.id) {
-      const { data: existingLessons, error: existingLessonError } = await client
-        .from(TABLE_MAP.lessons)
-        .select('id')
-        .eq(FIELD_MAP.lessons.level_id, lesson.level_id)
-        .eq(FIELD_MAP.lessons.tartib, lesson.tartib)
-        .order(FIELD_MAP.lessons.id)
-        .limit(1);
-      if (existingLessonError) throw new Error(`Darsni tekshirib bo‘lmadi: ${existingLessonError.message}`);
-      if (existingLessons?.[0]) lesson = { ...lesson, id: existingLessons[0].id };
+    const source = parsed.lessons[index];
+    const lesson = validateLesson(source, levelId, index);
+    if (usedOrders.has(lesson.tartib)) {
+      throw new Error(`JSONda ${lesson.tartib}-tartib ikki marta yozilgan.`);
     }
+    usedOrders.add(lesson.tartib);
+
+    let query = client.from(TABLE_MAP.lessons).select('id, sarlavha, bloklar');
+    query = lesson.id
+      ? query.eq('id', lesson.id)
+      : query.eq('level_id', levelId).eq('tartib', lesson.tartib);
+    const { data: rows, error } = await query;
+    if (error) throw new Error(`Darsni tekshirib bo‘lmadi: ${error.message}`);
+    if (rows.length > 1) {
+      throw new Error(`${lesson.tartib}-o‘rinda bir nechta dars bor. Avval bazani tozalang.`);
+    }
+
+    const old = rows[0];
+    if (old?.bloklar?.length) {
+      if (old.sarlavha.trim() !== lesson.sarlavha) {
+        throw new Error(`${lesson.tartib}-o‘rinda boshqa dars bor: "${old.sarlavha}".`);
+      }
+      if (!lesson.bloklar.length) {
+        throw new Error(`"${lesson.sarlavha}" matni bo‘sh bloklar bilan o‘chib ketadi.`);
+      }
+    }
+    plan.push({ source, lesson: old ? { ...lesson, id: old.id } : lesson });
+  }
+
+  const lessonIdMap = new Map();
+  for (const { source, lesson } of plan) {
     const request = lesson.id
-      ? client.from(TABLE_MAP.lessons).upsert(lesson, { onConflict: FIELD_MAP.lessons.id }).select('id').maybeSingle()
-      : client.from(TABLE_MAP.lessons).insert(lesson).select('id').maybeSingle();
-    const { data, error } = await request;
+      ? client.from(TABLE_MAP.lessons).upsert(lesson, { onConflict: 'id' })
+      : client.from(TABLE_MAP.lessons).insert(lesson);
+    const { data, error } = await request.select('id').maybeSingle();
     if (error) throw new Error(`Dars bazaga saqlanmadi: ${error.message}`);
     if (!data) throw new Error('Dars saqlanmadi: ruxsat yo‘q yoki yozuv qaytmadi.');
-    savedLessons.push(data);
     lessonIdMap.set(String(data.id), String(data.id));
-    const sourceId = sourceLesson.id ?? sourceLesson.lesson_id;
+    const sourceId = source.id ?? source.lesson_id;
     if (sourceId) lessonIdMap.set(String(sourceId), String(data.id));
   }
 
-  const validatedQuestions = parsed.savollar.map((question, index) => (
-    validateQuestion(question, lessonIdMap, index)
-  ));
-
-  let questionsImported = 0;
-  if (validatedQuestions.length > 0) {
-    const { error } = await client
+  // Takroriy savollarni qo‘shmaslik
+  const newQuestions = [];
+  for (let index = 0; index < parsed.savollar.length; index += 1) {
+    const question = validateQuestion(parsed.savollar[index], lessonIdMap, index);
+    const { data, error } = await client
       .from(TABLE_MAP.savollar)
-      .insert(validatedQuestions);
+      .select('id')
+      .eq('dars_id', question.dars_id)
+      .eq('matn', question.matn)
+      .limit(1);
+    if (error) throw new Error(`Savolni tekshirib bo‘lmadi: ${error.message}`);
+    if (!data.length) newQuestions.push(question);
+  }
+  if (newQuestions.length > 0) {
+    const { error } = await client.from(TABLE_MAP.savollar).insert(newQuestions);
     if (error) throw new Error(`Savollar bazaga saqlanmadi: ${error.message}`);
-    questionsImported = validatedQuestions.length;
   }
 
   return {
     levelsImported: parsed.levels.length,
-    lessonsImported: savedLessons.length,
-    questionsImported,
+    lessonsImported: plan.length,
+    questionsImported: newQuestions.length,
   };
 }
